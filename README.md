@@ -1,8 +1,8 @@
 ![JavaScript](https://img.shields.io/badge/JavaScript-Used-yellow) ![jsPsych](https://img.shields.io/badge/jsPsych-6.3.1-blue) ![WebGazer](https://img.shields.io/badge/WebGazer-eye--tracking-green)
 
-# MB-MW-KR_GE
+# KoGazeComprehension
 
-MB-MW-KR_GE는 웹캠 기반 시선추적(eye-tracking)으로 아동의 청각언어 이해를 측정하는 웹 실험 시스템입니다. [jsPsych 6.3.1](https://www.jspsych.org/)과 [WebGazer](https://webgazer.cs.brown.edu/)를 기반으로 하며, 별도 장비 없이 노트북 웹캠만으로 실행할 수 있습니다.
+KoGazeComprehension는 웹캠 기반 시선추적(eye-tracking)으로 아동의 청각언어 이해를 측정하는 웹 실험 시스템입니다. [jsPsych 6.3.1](https://www.jspsych.org/)과 [WebGazer](https://webgazer.cs.brown.edu/)를 기반으로 하며, 별도 장비 없이 노트북 웹캠만으로 실행할 수 있습니다.
 
 아동은 화면 좌/우에 제시된 두 그림을 보면서 문장(청각자극)을 듣고, 문장에 맞는 그림을 키보드로 선택합니다. 실험이 끝나면 시선 데이터와 버튼 응답을 바탕으로 한 **결과 분석 화면**이 바로 나타납니다.
 
