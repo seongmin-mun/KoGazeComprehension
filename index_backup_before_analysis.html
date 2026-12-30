@@ -1,0 +1,1354 @@
+<!DOCTYPE html>
+<html>
+    <head>
+        <title>Many Webcams - Eye-tracking Experiment</title>
+
+        <script src="jszip.min.js"></script>
+        <script src="manykeys.js"></script>
+
+        <script src="config.js"></script>
+
+        <script src="jspsych-6.3.1/jspsych.js"></script>
+        <script src="jspsych-6.3.1/examples/js/webgazer/webgazer.js"></script>
+        <script src="jspsych-6.3.1/plugins/jspsych-preload.js"></script>
+
+        <script src="jspsych-6.3.1/plugins/jspsych-html-keyboard-response.js"></script>
+        <script src="jspsych-6.3.1/plugins/jspsych-html-button-response.js"></script>
+
+        <script src="jspsych-6.3.1/plugins/jspsych-audio-keyboard-response.js"></script>
+        <script src="jspsych-6.3.1/plugins/jspsych-image-keyboard-response.js"></script>
+
+        <!-- <script src="jspsych-6.3.1/plugins/jspsych-video-keyboard-response.js"></script> -->
+        <script src="jspsych-6.3.1/plugins/jspsych-fullscreen.js"></script>
+        <script src="jspsych-6.3.1/plugins/jspsych-call-function.js"></script>
+        <script src="jspsych-6.3.1/plugins/jspsych-webgazer-calibrate.js"></script>
+        <script src="jspsych-6.3.1/plugins/jspsych-webgazer-init-camera.js"></script>
+        <script src="jspsych-6.3.1/plugins/jspsych-webgazer-validate.js"></script>
+
+        <script src="jspsych-6.3.1/extensions/jspsych-ext-webgazer.js"></script>
+        <script src="jspsych-6.3.1/extensions/jspsych-ext-webcam-recorder.js"></script>
+        <script src="jspsych-6.3.1/extensions/jspsych-ext-background-audio.js"></script>
+
+        <script src="https://code.jquery.com/jquery-1.12.4.min.js"></script>
+
+        <script>
+            var languageCode = jsPsych.data.urlVariables().lang;
+            document.write('<script src="lang/lang_child_ko.js"><\/script>');
+        </script>
+
+        <link href="jspsych-6.3.1/css/jspsych.css" rel="stylesheet" type="text/css">
+        <link href="patch.css" rel="stylesheet" type="text/css">
+
+        <style>
+          p {
+            font-size: 12px;
+          }
+        </style>
+
+        <meta charset="utf-8"/>
+    </head>
+    <body></body>
+    <script>
+
+    document.body.style.cursor = 'none';
+
+
+    var exercise_len = 3
+    var baseline_len = 24
+    var cough_len = 12
+
+
+    // var exercise_len = 3
+    // var baseline_len = 3
+    // var cough_len = 3
+
+
+    // var trialOrder = "A"
+    var trialOrder = jsPsych.data.urlVariables().trial_order;
+
+    var sessionType = jsPsych.data.urlVariables().session_type;
+
+
+
+    if(trialOrder != "A" && trialOrder != "B"){
+        trialOrder = Math.random() >= 0.5 ? "A" : "B"
+    }
+
+
+
+    function getRandomIntInclusive(min, max) {
+      min = Math.ceil(min);
+      max = Math.floor(max);
+      return Math.floor(Math.random() * (max - min + 1)) + min; //최댓값도 포함, 최솟값도 포함
+    }
+
+
+
+
+
+    ///exercise
+
+    var trialNumList_exercise = [];
+    for(var i = 1; i <= exercise_len; i++) {
+        trialNumList_exercise.push(i);
+    }
+
+    console.log("trialNumList_exercise "+trialNumList_exercise)
+
+
+    var selectedTrials_exercise = []
+    for (i = 1; i <= exercise_len; i++) {
+      var randomNum = getRandomIntInclusive(0, trialNumList_exercise.length-1)
+      selectedTrials_exercise.push(trialNumList_exercise[randomNum])
+      trialNumList_exercise.splice(randomNum,1)
+    }
+
+    console.log("selectedTrials_exercise "+selectedTrials_exercise)
+
+
+
+    var paths_exercise = {}
+
+    for (i = 1; i <= exercise_len; i++) {
+      paths_exercise['TRIAL_'+i] = 'materials/exercise/trial_'+selectedTrials_exercise[i-1]+'/'
+    }
+
+    console.log(paths_exercise)
+
+
+    var finalAudio_exercise = []
+    for (var key in paths_exercise) {
+      finalAudio_exercise.push(paths_exercise[key]+'sound.mp3');
+    }
+
+    console.log(finalAudio_exercise)
+
+
+
+    var stimuliOrders_exercise = {
+        A: finalAudio_exercise,
+        B: finalAudio_exercise
+    }
+
+    var stimuliOrders_image_exercise = []
+    for (var key in paths_exercise) {
+
+      numList = [1,2]
+      selectedNum_exercise = []
+      for (i = 1; i <= exercise_len; i++) {
+        var randomNum = getRandomIntInclusive(0, numList.length-1)
+        selectedNum_exercise.push(numList[randomNum])
+        numList.splice(randomNum,1)
+      }
+
+      stimuliOrders_image_exercise.push(paths_exercise[key]+'image'+selectedNum_exercise[0]+'.png');
+      stimuliOrders_image_exercise.push(paths_exercise[key]+'image'+selectedNum_exercise[1]+'.png');
+    }
+
+    console.log("stimuliOrders_image_exercise",stimuliOrders_image_exercise)
+
+
+
+
+    var stimuliUsed_exercise = stimuliOrders_exercise[trialOrder];
+
+
+
+
+
+
+
+
+
+
+
+
+
+    ///baseline
+
+    var trialNumList_baseline = [];
+    for(var i = 1; i <= baseline_len; i++) {
+        trialNumList_baseline.push(i);
+    }
+
+    console.log("trialNumList_baseline "+trialNumList_baseline)
+
+
+    var selectedTrials_baseline = []
+    for (i = 1; i <= baseline_len; i++) {
+      var randomNum = getRandomIntInclusive(0, trialNumList_baseline.length-1)
+      selectedTrials_baseline.push(trialNumList_baseline[randomNum])
+      trialNumList_baseline.splice(randomNum,1)
+    }
+
+    console.log("selectedTrials_baseline "+selectedTrials_baseline)
+
+
+
+    if (trialOrder == "A") {
+      var paths_baseline = {}
+
+      for (i = 1; i <= baseline_len; i++) {
+        paths_baseline['TRIAL_'+i] = 'materials/main_2rg/'+trialOrder+'/trial_'+selectedTrials_baseline[i-1]+'/'
+      }
+
+      console.log(paths_baseline)
+
+
+      var finalAudio_baseline = []
+      for (var key in paths_baseline) {
+        finalAudio_baseline.push(paths_baseline[key]+'sound.mp3');
+      }
+
+      console.log(finalAudio_baseline)
+
+
+
+      var stimuliOrders_baseline = {
+          A: finalAudio_baseline
+      }
+    } else if (trialOrder == "B"){
+      var paths_baseline = {}
+
+      for (i = 1; i <= baseline_len; i++) {
+        paths_baseline['TRIAL_'+i] = 'materials/main_2rg/'+trialOrder+'/trial_'+selectedTrials_baseline[i-1]+'/'
+      }
+
+      console.log(paths_baseline)
+
+
+      var finalAudio_baseline = []
+      for (var key in paths_baseline) {
+        finalAudio_baseline.push(paths_baseline[key]+'sound.mp3');
+      }
+
+      console.log(finalAudio_baseline)
+
+
+
+      var stimuliOrders_baseline = {
+          B: finalAudio_baseline
+      }
+    }
+
+
+
+    var stimuliOrders_image_baseline = []
+    for (var key in paths_baseline) {
+
+      numList = [1,2]
+      selectedNum_baseline = []
+      for (i = 1; i <= baseline_len; i++) {
+        var randomNum = getRandomIntInclusive(0, numList.length-1)
+        selectedNum_baseline.push(numList[randomNum])
+        numList.splice(randomNum,1)
+      }
+
+      stimuliOrders_image_baseline.push(paths_baseline[key]+'image'+selectedNum_baseline[0]+'.png');
+      stimuliOrders_image_baseline.push(paths_baseline[key]+'image'+selectedNum_baseline[1]+'.png');
+    }
+
+    console.log(stimuliOrders_image_baseline)
+
+
+    // var trialOrder = jsPsych.data.urlVariables().trial_order;
+    //
+    // if(trialOrder != "A" && trialOrder != "B" && trialOrder != "C" && trialOrder != "D" && trialOrder != "E"){
+    //     trialOrder = Math.random() >= 0.5 ? "A" : "B"
+    // }
+
+    var stimuliUsed_baseline = stimuliOrders_baseline[trialOrder];
+
+
+
+
+
+
+
+
+
+
+
+
+
+    ///cough
+
+    var trialNumList_cough = [];
+    for(var i = 1; i <= cough_len; i++) {
+        trialNumList_cough.push(i);
+    }
+
+    console.log("trialNumList_cough "+trialNumList_cough)
+
+
+    var selectedTrials_cough = []
+    for (i = 1; i <= cough_len; i++) {
+      var randomNum = getRandomIntInclusive(0, trialNumList_cough.length-1)
+      selectedTrials_cough.push(trialNumList_cough[randomNum])
+      trialNumList_cough.splice(randomNum,1)
+    }
+
+    console.log("selectedTrials_cough "+selectedTrials_cough)
+
+
+
+
+    if (trialOrder == "A") {
+      var paths_cough = {}
+
+      for (i = 1; i <= cough_len; i++) {
+        paths_cough['TRIAL_'+i] = 'materials/cough_2rg/'+trialOrder+'/trial_'+selectedTrials_cough[i-1]+'/'
+      }
+
+      console.log(paths_cough)
+
+
+      var finalAudio_cough = []
+      for (var key in paths_cough) {
+        finalAudio_cough.push(paths_cough[key]+'sound.mp3');
+      }
+
+      console.log(finalAudio_cough)
+
+
+
+      var stimuliOrders_cough = {
+          A: finalAudio_cough
+      }
+    } else if (trialOrder == "B"){
+      var paths_cough = {}
+
+      for (i = 1; i <= cough_len; i++) {
+        paths_cough['TRIAL_'+i] = 'materials/cough_2rg/'+trialOrder+'/trial_'+selectedTrials_cough[i-1]+'/'
+      }
+
+      console.log(paths_cough)
+
+
+      var finalAudio_cough = []
+      for (var key in paths_cough) {
+        finalAudio_cough.push(paths_cough[key]+'sound.mp3');
+      }
+
+      console.log(finalAudio_cough)
+
+
+
+      var stimuliOrders_cough = {
+          B: finalAudio_cough
+      }
+    }
+
+
+
+    var stimuliOrders_image_cough = []
+    for (var key in paths_cough) {
+
+      numList = [1,2]
+      selectedNum_cough = []
+      for (i = 1; i <= cough_len; i++) {
+        var randomNum = getRandomIntInclusive(0, numList.length-1)
+        selectedNum_cough.push(numList[randomNum])
+        numList.splice(randomNum,1)
+      }
+
+      stimuliOrders_image_cough.push(paths_cough[key]+'image'+selectedNum_cough[0]+'.png');
+      stimuliOrders_image_cough.push(paths_cough[key]+'image'+selectedNum_cough[1]+'.png');
+    }
+
+    console.log(stimuliOrders_image_cough)
+
+
+    // var trialOrder = jsPsych.data.urlVariables().trial_order;
+    //
+    // if(trialOrder != "A" && trialOrder != "B" && trialOrder != "C" && trialOrder != "D" && trialOrder != "E"){
+    //     trialOrder = Math.random() >= 0.5 ? "A" : "B"
+    // }
+
+    var stimuliUsed_cough = stimuliOrders_cough[trialOrder];
+
+
+
+
+
+
+
+
+
+
+
+    function createUUID(){
+        /*We need a way to identify subjects that did not specify an id in the url
+        a cleaner aproach would be to generate these with a sophisticated backend server*/
+
+        let dt = new Date().getTime()
+
+        const uuid = 'xxxxxxxxxxxx4xxxyxxxxxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
+            const r = (dt + Math.random()*16)%16 | 0
+            dt = Math.floor(dt/16)
+            return (c=='x' ? r :(r&0x3|0x8)).toString(16)
+        })
+        return uuid
+    }
+
+    var subjectId = jsPsych.data.urlVariables().id;
+    var subjectString = (subjectId ? (subjectId) : createUUID())+"_";
+
+    // if end to end encryption is used
+    var publicKeyString = jsPsych.data.urlVariables().key;
+    if (publicKeyString){
+        var {key, username} = ManyKeys.verifyAndReadKeystring(publicKeyString);
+    }
+
+    var downloadTrialData = false || !!(jsPsych.data.urlVariables().download_data);
+    var aoiDebug = false || !!(jsPsych.data.urlVariables().show_aoi);
+    var printDataDebug = false || !!(jsPsych.data.urlVariables().print_data);
+    var preventDataUpload = false || !!(jsPsych.data.urlVariables().prevent_upload);
+
+
+    // video name is the stimulus filepath, cleaning that up
+    function nameFromMediaPath(path){
+        return path.toString().split("/").pop().split(".")[0];
+    }
+
+    function downloadData(){
+        var zip = new JSZip();
+
+        var downloadZip = (zip, username) => {
+            zip.generateAsync({type:"blob"})
+            .then(function(content) {
+                var a = document.createElement('a');
+                a.style.display = 'none';
+                document.body.append(a);
+                var url = URL.createObjectURL(content);
+                a.href = url;
+                a.download = "experiment"+ username +".zip";
+                a.click();
+                URL.revokeObjectURL(url);
+                a.remove();
+            });
+        }
+
+        if (publicKeyString){
+
+            (async function(){
+
+                const dataList = [];
+
+                const jsonDataEnc = await ManyKeys.encrypt(new TextEncoder().encode(jsPsych.data.get().json()), key);
+                dataList.push({name: subjectString+trialOrder+"_data.json.enc", content: jsonDataEnc});
+
+                for ({blob, name} of window.webcamVideoBlobs){
+                    let videoBuffer = await blob.arrayBuffer();
+                    let videoDataEnc = await ManyKeys.encrypt(new Uint8Array(videoBuffer), key);
+                    dataList.push({name: subjectString+trialOrder+"_"+nameFromMediaPath(name)+".webm.enc", content: videoDataEnc});
+                }
+
+                return dataList;
+            })().then(dataList => {
+                for (item of dataList) {
+                    zip.file(item.name, item.content);
+                }
+                downloadZip(zip, "_"+username);
+            });
+
+        }else{
+            zip.file(subjectString+trialOrder+"_data.json", jsPsych.data.get().json());
+            window.webcamVideoBlobs.forEach(({blob, name}, i) => {
+                zip.file(subjectString+trialOrder+"_"+nameFromMediaPath(name)+".webm", blob);
+            });
+            downloadZip(zip, "");
+        }
+    }
+
+
+    var preload = {
+        type: 'preload',
+        images: [],
+        audio: [],
+        videos: []
+    }
+
+
+    var initialMC = {
+        type: "html-keyboard-response",
+        stimulus: `<meta charset="utf-8"/><img src="media/img/character/mc.png" style = "width: 40%; height: 40%; object-fit: scale-down;">`,
+        choices: jsPsych.NO_KEYS,
+        trial_duration: 3000
+    };
+
+    var welcome = {
+        type: "html-button-response",
+        stimulus: lang.welcome,
+        choices: [lang.welcomeButton],
+        data: {
+            userAgent: navigator.userAgent
+        }
+    };
+
+    var permission = {
+        type: "html-button-response",
+        stimulus: lang.permission,
+        choices: [lang.permissionButton],
+        extensions: [
+            {
+                type: 'webcam-recorder',
+                params: {
+                    videoName: "permission"
+                }
+            }
+        ],
+    };
+
+
+    var startFullscreen = {
+        type: 'fullscreen',
+        fullscreen_mode: true,
+        message: lang.startFullscreen,
+        button_label: lang.startFullscreenButton,
+    }
+
+    var initCameraTrial = {
+        type: 'webgazer-init-camera',
+        instructions: lang.initCameraTrial,
+        button_text: lang.initCameraTrialButton,
+        extensions: [
+            {
+                type: 'webcam-recorder',
+                params: {
+                    videoName: "webcam-init"
+                }
+            }
+        ],
+    }
+
+    //calibrate변경을 위한 부분
+    var gifsource_start = "media/img/mc_start.gif"
+    var gifsource_end = "media/img/mc_end.gif"
+    // if (trialOrder == "A") {
+    //   gifsource = 'media/img/cat.gif';
+    // } else if (trialOrder == "B") {
+    //   gifsource = 'media/img/horse.gif';
+    // } else if (trialOrder == "C") {
+    //   gifsource = 'media/img/bird.gif';
+    // } else if (trialOrder == "D") {
+    //   gifsource = 'media/img/panda.gif';
+    // } else if (trialOrder == "E"){
+    //   gifsource = 'media/img/dog.gif';
+    // }
+
+    //켈리브레이션 포인트 랜덤으로 선택하는 부분
+
+    var pointList = [[10,10], [10,50], [10,90], [50,90], [90,90], [90,50], [90,10], [50,10], [30,30], [30,60], [60,60], [60,30]]
+
+    selectedPoints = []
+    for (i = 0; i < 12; i++) {
+      var randomNum = getRandomIntInclusive(0, pointList.length-1)
+      // console.log(randomNum)
+      // console.log(pointList[randomNum])
+      // console.log(pointList.length)
+      selectedPoints.push(pointList[randomNum])
+      pointList.splice(randomNum,1)
+    }
+
+    console.log(selectedPoints)
+
+    // calibration위치 조정
+    var calibrationTrial = {
+        type: 'webgazer-calibrate',
+        calibration_points: selectedPoints,
+        // calibration_points: [[50,50], [12,12], [12,88], [88,88], [88,12]],
+        calibration_mode: 'view',
+        time_per_point: 2050,
+        use_audio: true,
+        use_gif: true,
+        gif_source: gifsource_start,
+        extensions: [
+            {
+                type: 'webcam-recorder',
+                params: {
+                    videoName: "calibration"
+                }
+            },
+        ],
+        data: {
+            task: 'webgazer-calibrate',
+            windowHeight: () => window.innerHeight,
+            windowWidth: () => window.innerWidth,
+        }
+    }
+
+    // console.log("calibrationTrial.calibration_scores: ", calibrationTrial.calibration_scores.scores)
+
+
+    var createValidationTrial = function(number, audioName){
+        return {
+            type: 'webgazer-validate',
+            validation_points: [[0,0],],
+            validation_point_coordinates: 'center-offset-pixels',
+            roi_radius: 200,
+            validation_duration: 100,
+            use_gif: true,
+            gif_source: 'media/img/white.gif',
+            extensions: [
+                {
+                    type: 'webcam-recorder',
+                    params: {
+                        videoName: "validation" + number
+                    }
+                },
+                {
+                    type: audioName,
+                    params: {}
+                }
+            ],
+        }
+    }
+
+
+    var createValidationTrial2 = function(number, audioName){
+        return {
+            type: 'webgazer-validate',
+            validation_points: [[0,0],],
+            validation_point_coordinates: 'center-offset-pixels',
+            roi_radius: 200,
+            validation_duration: 2100,
+            use_gif: true,
+            gif_source: 'media/img/white.gif',
+            extensions: [
+                {
+                    type: 'webcam-recorder',
+                    params: {
+                        videoName: "validation" + number
+                    }
+                },
+                {
+                    type: audioName,
+                    params: {}
+                }
+            ],
+        }
+    }
+
+    var beforeEXER = {
+        type: "html-button-response",
+        stimulus: lang.beforeEXER,
+        choices: [lang.beforeEXERButton]
+    };
+
+    var MC_happy_1 = {
+        type: "html-keyboard-response",
+        stimulus: `<img src="media/img/character/mc_happy.png" style = "width: 40%; height: 40%; object-fit: scale-down;">`,
+        choices: jsPsych.NO_KEYS,
+        trial_duration: 3000
+    };
+
+    var SessionBaseline = {
+        type: "html-button-response",
+        stimulus: lang.SessionBaseline,
+        choices: [lang.SessionBaselineButton]
+    };
+
+
+    var SessionCough_1 = {
+        type: "html-keyboard-response",
+        stimulus: lang.SessionCough_1,
+        choices: jsPsych.NO_KEYS,
+        trial_duration: 3000
+    };
+
+    var SessionCough_2 = {
+        type: "html-button-response",
+        stimulus: lang.SessionCough_2,
+        choices: [lang.SessionCoughButton_2],
+        trial_duration: 3000
+    };
+
+    var SessionCough_3 = {
+        type: "html-button-response",
+        stimulus: lang.SessionCough_3,
+        choices: [lang.SessionCoughButton_3]
+    };
+
+    var SessionYum_1 = {
+        type: "html-keyboard-response",
+        stimulus: lang.SessionYum_1,
+        choices: jsPsych.NO_KEYS,
+        trial_duration: 3000
+    };
+
+    var SessionYum_2 = {
+        type: "html-button-response",
+        stimulus: lang.SessionYum_2,
+        choices: [lang.SessionYumButton_2],
+        trial_duration: 3000
+    };
+
+    var SessionYum_3 = {
+        type: "html-button-response",
+        stimulus: lang.SessionYum_3,
+        choices: [lang.SessionYumButton_3]
+    };
+
+
+
+
+
+    // var audios = {
+    //     timeline: [audio],
+    //     timeline_variables: [
+    //         { stimulus : [stimuliUsed[0]], images : [stimuliOrders_image[0]] },
+    //         { stimulus : [stimuliUsed[1]], images : [stimuliOrders_image[1]] },
+    //     ],
+    //     repetitions: 1
+    // }
+
+    var stopFullscreen = {
+        type: 'fullscreen',
+        fullscreen_mode: false
+    }
+
+    var startUpload_1 = {
+        type: 'html-button-response',
+        stimulus: lang.startUpload_1,
+        choices: [lang.startUploadButton_1],
+        trial_duration: 3000
+    }
+
+    var startUpload_2 = {
+        type: 'html-button-response',
+        stimulus: lang.startUpload_2,
+        choices: [lang.startUploadButton_2]
+    }
+
+    var uploadTrial = {
+        type: 'call-function',
+        async: true,
+        func: function(done){
+
+            if(preventDataUpload){
+                done({upload: false});
+                return;
+            }
+
+            function sendVideoBlobToServer({blob, name}) {
+                return new Promise(function (resolve, reject) {
+                    var xhr = new XMLHttpRequest();
+                    xhr.open('POST', 'write_data.php');
+                    xhr.setRequestHeader('Content-Type', 'application/json');
+
+                    xhr.onreadystatechange = function() {
+                        if(xhr.readyState == 4) {
+                            resolve(xhr.status);
+                        }
+                    };
+
+                    const transmitVideoData = (data, encrypted) => {
+                        xhr.send(JSON.stringify({
+                            filename: subjectString+trialOrder+"_"+nameFromMediaPath(name),
+                            filedata: data,
+                            filetype: "webm" + (encrypted ? ".enc" : ""),
+                            username: (encrypted ? username : "")
+                        }));
+                    }
+
+                    if(publicKeyString){
+                        blob.arrayBuffer().then(buffer =>
+                            ManyKeys.encrypt(new Uint8Array(buffer), key).then(data => transmitVideoData(data, true))
+                        );
+                    }else{
+                        var reader = new FileReader();
+                        reader.onloadend = function (event) {
+                            transmitVideoData(reader.result, false);
+                        }
+                        reader.readAsDataURL(blob);
+                    }
+                });
+            }
+
+            Promise.all(window.webcamVideoBlobs.map(sendVideoBlobToServer)).then((statusCodes) => {
+
+                // if any video upload failed, exit
+                if(!statusCodes.every( v => v == 200)){
+                    done({upload: false});
+                    return;
+                }
+
+                var xhr = new XMLHttpRequest();
+                xhr.open('POST', 'write_data.php');
+                xhr.setRequestHeader('Content-Type', 'application/json');
+
+                xhr.onreadystatechange = function() {
+                    if(xhr.readyState == 4) {
+                        if(xhr.status != 200){
+                            //Json upload failed
+                            done({upload: false});
+                            return;
+                        }
+                        //Json upload successful
+                        done({upload: true});
+                    }
+                };
+
+                const transmitJsonData = (data, encrypted) => {
+                    xhr.send(JSON.stringify({
+                        filename: subjectString+trialOrder+"_data",
+                        filedata: data,
+                        filetype: "json" + (encrypted ? ".enc" : ""),
+                        username: (encrypted ? username : "")
+                    }));
+                }
+
+                if(publicKeyString){
+                    ManyKeys.encrypt(new TextEncoder().encode(jsPsych.data.get().json()), key).then(data => transmitJsonData(data, true));
+                }else{
+                    transmitJsonData(jsPsych.data.get().json(), false);
+                }
+            })
+        }
+    }
+
+    var ifUploadSuccessTrial = {
+        type: "html-keyboard-response",
+        stimulus: lang.ifUploadSuccessTrial,
+    }
+
+
+    var ifUploadSuccess = {
+        timeline: [ifUploadSuccessTrial],
+        conditional_function: function(){
+            return jsPsych.data.get().last(1).values()[0].value.upload;
+        }
+    }
+
+    var ifUploadFailTrial1 = {
+        type: "html-button-response",
+        stimulus: lang.ifUploadFailTrial1,
+        choices: [lang.ifUploadFailTrial1Button],
+    }
+
+    var downloadTrial = {
+        type: 'call-function',
+        func: downloadData
+    }
+
+    var ifUploadFailTrial2 = {
+        type: "html-keyboard-response",
+        stimulus: lang.ifUploadFailTrial2,
+    }
+
+    // var ifUploadFailTrial2 = {
+    //     type: "html-keyboard-response",
+    //     stimulus: lang.ifUploadFailTrial2_1 + (
+    //         config.alternativeDataUploadLink === "" ?
+    //          lang.ifUploadFailTrial2_undefined :
+    //          ('<a target="_blank" href="'+config.alternativeDataUploadLink+'">'+config.alternativeDataUploadLink+'</a>')
+    //         )+ lang.ifUploadFailTrial2_2,
+    // }
+
+    var ifUploadFail = {
+        timeline: [ifUploadFailTrial1, downloadTrial, ifUploadFailTrial2],
+        conditional_function: function(){
+            return !jsPsych.data.get().last(1).values()[0].value.upload;
+        }
+    }
+
+    var timeline = []
+    timeline.push(preload);
+    timeline.push(initialMC);
+    timeline.push(welcome);
+    timeline.push(permission);
+    timeline.push(startFullscreen);
+    timeline.push(initCameraTrial);
+    timeline.push(calibrationTrial);
+    timeline.push(createValidationTrial(1, 'background-audio'));
+    timeline.push(beforeEXER);
+
+    console.log("stimuliUsed_exercise...." + stimuliUsed_exercise)
+
+
+
+    for(var i = 0; i < exercise_len; i++) {
+
+      var attention_trial_exercise = {
+          type: "html-keyboard-response",
+          stimulus: `<img src="media/img/character/mc_back.png" style = "width: 40%; height: 40%; object-fit: scale-down;">`,
+          choices: jsPsych.NO_KEYS,
+          trial_duration: 1000
+      };
+
+      if(i != 0){
+          timeline.push(attention_trial_exercise);
+      }
+
+
+      // var before_audio_trial_exercise_0 = {
+      //     type: "html-keyboard-response",
+      //     stimulus: "<div style='width: 100vw; height: 100vh; display: inline-block;'><div style='width: 35%; height: 80%; padding-top: 10%; padding-left: 10%; padding-bottom: 10%; position:relative; float:left;'><img src='"+stimuliOrders_image_exercise[i*2]+"' style = 'width: 100%; height: 100%; object-fit: scale-down;'></div><div style='width: 10%; height: 80%; padding-top: 10%; padding-bottom: 10%; position:relative; float:left;'></div><div style='width: 35%; height: 80%; padding-top: 10%; padding-right: 10%; padding-bottom: 10%; position:relative; float:right;'><img src='"+stimuliOrders_image_exercise[(i*2)+1]+"' style = 'width: 100%; height: 100%; object-fit: scale-down;'></div></div>",
+      //     choices: jsPsych.NO_KEYS,
+      //     trial_duration: 2000
+      // };
+      //
+      //
+      // timeline.push(before_audio_trial_exercise_0);
+
+
+      var audio_trial_exercise = {
+          type: "audio-keyboard-response",
+          stimulus: stimuliUsed_exercise[i],
+          // stimulus: jsPsych.timelineVariable('stimulus'),
+          // controls: false,
+          // height: () => window.innerHeight,
+          // width: () => window.innerWidth,
+          // https://nykim.work/86
+          prompt: "<div style='width: 100vw; height: 100vh; display: inline-block;'><div style='width: 35%; height: 80%; padding-top: 10%; padding-left: 10%; padding-bottom: 10%; position:relative; float:left;'><img src='"+stimuliOrders_image_exercise[i*2]+"' style = 'width: 100%; height: 100%; background-size: contain;'></div><div style='width: 10%; height: 80%; padding-top: 10%; padding-bottom: 10%; position:relative; float:left;'></div><div style='width: 35%; height: 80%; padding-top: 10%; padding-right: 10%; padding-bottom: 10%; position:relative; float:right;'><img src='"+stimuliOrders_image_exercise[(i*2)+1]+"' style = 'width: 100%; height: 100%; background-size: contain;'></div></div>",
+          // prompt: '<div style="width: 100vw; height: 50vh; background-image: url(\'materials/trials/trial_1/image.png\'); background-size : cover; display: inline-block;"></div>',
+          response_ends_trial: true,
+          response_allowed_while_playing: false,
+          // choices: jsPsych.ALL_KEYS,
+          choices: ['q','p'],
+          data: {
+              task: 'audio',
+              windowHeight: () => window.innerHeight,
+              windowWidth: () => window.innerWidth,
+          },
+          extensions: [
+              {
+                  type: 'webgazer',
+                  params: {
+                      targets: ['#scene'],
+                      aoiData: {
+                          debug: aoiDebug,
+                          aois: [
+                              {
+                                  name: "blue_rectangle_bottom_left",
+                                  type: "rect",
+                                  stimulusAspectRatio: 4/3,
+                                  rposx: 0,
+                                  rposy: 0.34,
+                                  rwidth: 0.45,
+                                  rheight: 0.66,
+                                  startat: null,
+                                  stopat: null,
+                                  debugColor: "blue",
+                              },
+                              {
+                                  name: "blue_rectangle_bottom_right",
+                                  type: "rect",
+                                  stimulusAspectRatio: 4/3,
+                                  rposx: 0.55,
+                                  rposy: 0.34,
+                                  rwidth: 0.45,
+                                  rheight: 0.66,
+                                  startat: null,
+                                  stopat: null,
+                                  debugColor: "blue",
+                              },
+                              {
+                                  name: "red_rectangle_pipe_left",
+                                  type: "rect",
+                                  stimulusAspectRatio: 4/3,
+                                  rposx: 0.23,
+                                  rposy: 0.60,
+                                  rwidth: 0.12,
+                                  rheight: 0.20,
+                                  startat: null,
+                                  stopat: null,
+                                  debugColor: "red",
+                              },
+                              {
+                                  name: "red_rectangle_pipe_right",
+                                  type: "rect",
+                                  stimulusAspectRatio: 4/3,
+                                  rposx: 0.65,
+                                  rposy: 0.60,
+                                  rwidth: 0.12,
+                                  rheight: 0.20,
+                                  startat: null,
+                                  stopat: null,
+                                  debugColor: "red",
+                              },
+                              {
+                                  name: "yellow_rectangle_box_left",
+                                  type: "rect",
+                                  stimulusAspectRatio: 4/3,
+                                  rposx: 0.03,
+                                  rposy: 0.66,
+                                  rwidth: 0.19,
+                                  rheight: 0.29,
+                                  startat: null,
+                                  stopat: null,
+                                  debugColor: "yellow",
+                              },
+                              {
+                                  name: "yellow_rectangle_box_right",
+                                  type: "rect",
+                                  stimulusAspectRatio: 4/3,
+                                  rposx: 0.78,
+                                  rposy: 0.66,
+                                  rwidth: 0.19,
+                                  rheight: 0.29,
+                                  startat: null,
+                                  stopat: null,
+                                  debugColor: "yellow",
+                              },
+                          ],
+
+                      }
+                  }
+              },
+              {
+                  type: 'webcam-recorder',
+                  params: {
+                      videoName: 'trial_exercise_'+i,
+                  }
+              }
+          ],
+      }
+      timeline.push(audio_trial_exercise);
+    }
+
+
+
+    if(sessionType == "Baseline"){
+
+      timeline.push(MC_happy_1);
+      timeline.push(SessionBaseline);
+
+      for(var i = 0; i < baseline_len; i++) {
+
+        var attention_trial_baseline = {
+            type: "html-keyboard-response",
+            stimulus: `<img src="media/img/character/mc_back.png" style = "width: 30%; height: 30%; object-fit: scale-down;">`,
+            choices: jsPsych.NO_KEYS,
+            trial_duration: 1000
+        };
+
+        if(i != 0){
+            timeline.push(attention_trial_baseline);
+        }
+
+        // var before_audio_trial_baseline_0 = {
+        //     type: "html-keyboard-response",
+        //     stimulus: "<div style='width: 100vw; height: 100vh; display: inline-block;'><div style='width: 35%; height: 80%; padding-top: 10%; padding-left: 10%; padding-bottom: 10%; position:relative; float:left;'><img src='"+stimuliOrders_image_baseline[i*2]+"' style = 'width: 100%; height: 100%; object-fit: scale-down;'></div><div style='width: 10%; height: 80%; padding-top: 10%; padding-bottom: 10%; position:relative; float:left;'></div><div style='width: 35%; height: 80%; padding-top: 10%; padding-right: 10%; padding-bottom: 10%; position:relative; float:right;'><img src='"+stimuliOrders_image_baseline[(i*2)+1]+"' style = 'width: 100%; height: 100%; object-fit: scale-down;'></div></div>",
+        //     choices: jsPsych.NO_KEYS,
+        //     trial_duration: 2000
+        // };
+        //
+        //
+        // timeline.push(before_audio_trial_baseline_0);
+
+
+
+        var audio_trial_baseline = {
+            type: "audio-keyboard-response",
+            stimulus: stimuliUsed_baseline[i],
+            // stimulus: jsPsych.timelineVariable('stimulus'),
+            // controls: false,
+            // height: () => window.innerHeight,
+            // width: () => window.innerWidth,
+            // https://nykim.work/86
+            prompt: "<div style='width: 100vw; height: 100vh; display: inline-block;'><div style='width: 35%; height: 80%; padding-top: 10%; padding-left: 10%; padding-bottom: 10%; position:relative; float:left;'><img src='"+stimuliOrders_image_baseline[i*2]+"' style = 'width: 100%; height: 100%; background-size: contain;'></div><div style='width: 10%; height: 80%; padding-top: 10%; padding-bottom: 10%; position:relative; float:left;'></div><div style='width: 35%; height: 80%; padding-top: 10%; padding-right: 10%; padding-bottom: 10%; position:relative; float:right;'><img src='"+stimuliOrders_image_baseline[(i*2)+1]+"' style = 'width: 100%; height: 100%; background-size: contain;'></div></div>",
+            // prompt: '<div style="width: 100vw; height: 50vh; background-image: url(\'materials/trials/trial_1/image.png\'); background-size : cover; display: inline-block;"></div>',
+            response_ends_trial: true,
+            response_allowed_while_playing: false,
+            // choices: jsPsych.ALL_KEYS,
+            choices: ['q','p'],
+            data: {
+                task: 'audio',
+                windowHeight: () => window.innerHeight,
+                windowWidth: () => window.innerWidth,
+            },
+            extensions: [
+                {
+                    type: 'webgazer',
+                    params: {
+                        targets: ['#scene'],
+                        aoiData: {
+                            debug: aoiDebug,
+                            aois: [
+                                {
+                                    name: "blue_rectangle_bottom_left",
+                                    type: "rect",
+                                    stimulusAspectRatio: 4/3,
+                                    rposx: 0,
+                                    rposy: 0.34,
+                                    rwidth: 0.45,
+                                    rheight: 0.66,
+                                    startat: null,
+                                    stopat: null,
+                                    debugColor: "blue",
+                                },
+                                {
+                                    name: "blue_rectangle_bottom_right",
+                                    type: "rect",
+                                    stimulusAspectRatio: 4/3,
+                                    rposx: 0.55,
+                                    rposy: 0.34,
+                                    rwidth: 0.45,
+                                    rheight: 0.66,
+                                    startat: null,
+                                    stopat: null,
+                                    debugColor: "blue",
+                                },
+                                {
+                                    name: "red_rectangle_pipe_left",
+                                    type: "rect",
+                                    stimulusAspectRatio: 4/3,
+                                    rposx: 0.23,
+                                    rposy: 0.60,
+                                    rwidth: 0.12,
+                                    rheight: 0.20,
+                                    startat: null,
+                                    stopat: null,
+                                    debugColor: "red",
+                                },
+                                {
+                                    name: "red_rectangle_pipe_right",
+                                    type: "rect",
+                                    stimulusAspectRatio: 4/3,
+                                    rposx: 0.65,
+                                    rposy: 0.60,
+                                    rwidth: 0.12,
+                                    rheight: 0.20,
+                                    startat: null,
+                                    stopat: null,
+                                    debugColor: "red",
+                                },
+                                {
+                                    name: "yellow_rectangle_box_left",
+                                    type: "rect",
+                                    stimulusAspectRatio: 4/3,
+                                    rposx: 0.03,
+                                    rposy: 0.66,
+                                    rwidth: 0.19,
+                                    rheight: 0.29,
+                                    startat: null,
+                                    stopat: null,
+                                    debugColor: "yellow",
+                                },
+                                {
+                                    name: "yellow_rectangle_box_right",
+                                    type: "rect",
+                                    stimulusAspectRatio: 4/3,
+                                    rposx: 0.78,
+                                    rposy: 0.66,
+                                    rwidth: 0.19,
+                                    rheight: 0.29,
+                                    startat: null,
+                                    stopat: null,
+                                    debugColor: "yellow",
+                                },
+                            ],
+
+                        }
+                    }
+                },
+                {
+                    type: 'webcam-recorder',
+                    params: {
+                        videoName: 'trial_baseline_'+i,
+                    }
+                }
+            ],
+        }
+        timeline.push(audio_trial_baseline);
+      }
+
+    } else if (sessionType == "Cough"){
+
+      timeline.push(SessionCough_1);
+      timeline.push(SessionCough_2);
+      timeline.push(SessionCough_3);
+
+      for(var i = 0; i < cough_len; i++) {
+
+        var attention_trial_cough = {
+            type: "html-keyboard-response",
+            stimulus: `<img src="media/img/character/mc_back.png" style = "width: 30%; height: 30%; object-fit: scale-down;">`,
+            choices: jsPsych.NO_KEYS,
+            trial_duration: 1000
+        };
+
+        if(i != 0){
+            timeline.push(attention_trial_cough);
+        }
+
+        // var before_audio_trial_cough_0 = {
+        //     type: "html-keyboard-response",
+        //     stimulus: "<div style='width: 100vw; height: 100vh; display: inline-block;'><div style='width: 35%; height: 80%; padding-top: 10%; padding-left: 10%; padding-bottom: 10%; position:relative; float:left;'><img src='"+stimuliOrders_image_cough[i*2]+"' style = 'width: 100%; height: 100%; object-fit: scale-down;'></div><div style='width: 10%; height: 80%; padding-top: 10%; padding-bottom: 10%; position:relative; float:left;'></div><div style='width: 35%; height: 80%; padding-top: 10%; padding-right: 10%; padding-bottom: 10%; position:relative; float:right;'><img src='"+stimuliOrders_image_cough[(i*2)+1]+"' style = 'width: 100%; height: 100%; object-fit: scale-down;'></div></div>",
+        //     choices: jsPsych.NO_KEYS,
+        //     trial_duration: 2000
+        // };
+        //
+        //
+        // timeline.push(before_audio_trial_cough_0);
+
+
+        var audio_trial_cough = {
+            type: "audio-keyboard-response",
+            stimulus: stimuliUsed_cough[i],
+            // stimulus: jsPsych.timelineVariable('stimulus'),
+            // controls: false,
+            // height: () => window.innerHeight,
+            // width: () => window.innerWidth,
+            // https://nykim.work/86
+            prompt: "<div style='width: 100vw; height: 100vh; display: inline-block;'><div style='width: 35%; height: 80%; padding-top: 10%; padding-left: 10%; padding-bottom: 10%; position:relative; float:left;'><img src='"+stimuliOrders_image_cough[i*2]+"' style = 'width: 100%; height: 100%; background-size: contain;'></div><div style='width: 10%; height: 80%; padding-top: 10%; padding-bottom: 10%; position:relative; float:left;'></div><div style='width: 35%; height: 80%; padding-top: 10%; padding-right: 10%; padding-bottom: 10%; position:relative; float:right;'><img src='"+stimuliOrders_image_cough[(i*2)+1]+"' style = 'width: 100%; height: 100%; background-size: contain;'></div></div>",
+            // prompt: '<div style="width: 100vw; height: 50vh; background-image: url(\'materials/trials/trial_1/image.png\'); background-size : cover; display: inline-block;"></div>',
+            response_ends_trial: true,
+            response_allowed_while_playing: false,
+            // choices: jsPsych.ALL_KEYS,
+            choices: ['q','p'],
+            data: {
+                task: 'audio',
+                windowHeight: () => window.innerHeight,
+                windowWidth: () => window.innerWidth,
+            },
+            extensions: [
+                {
+                    type: 'webgazer',
+                    params: {
+                        targets: ['#scene'],
+                        aoiData: {
+                            debug: aoiDebug,
+                            aois: [
+                                {
+                                    name: "blue_rectangle_bottom_left",
+                                    type: "rect",
+                                    stimulusAspectRatio: 4/3,
+                                    rposx: 0,
+                                    rposy: 0.34,
+                                    rwidth: 0.45,
+                                    rheight: 0.66,
+                                    startat: null,
+                                    stopat: null,
+                                    debugColor: "blue",
+                                },
+                                {
+                                    name: "blue_rectangle_bottom_right",
+                                    type: "rect",
+                                    stimulusAspectRatio: 4/3,
+                                    rposx: 0.55,
+                                    rposy: 0.34,
+                                    rwidth: 0.45,
+                                    rheight: 0.66,
+                                    startat: null,
+                                    stopat: null,
+                                    debugColor: "blue",
+                                },
+                                {
+                                    name: "red_rectangle_pipe_left",
+                                    type: "rect",
+                                    stimulusAspectRatio: 4/3,
+                                    rposx: 0.23,
+                                    rposy: 0.60,
+                                    rwidth: 0.12,
+                                    rheight: 0.20,
+                                    startat: null,
+                                    stopat: null,
+                                    debugColor: "red",
+                                },
+                                {
+                                    name: "red_rectangle_pipe_right",
+                                    type: "rect",
+                                    stimulusAspectRatio: 4/3,
+                                    rposx: 0.65,
+                                    rposy: 0.60,
+                                    rwidth: 0.12,
+                                    rheight: 0.20,
+                                    startat: null,
+                                    stopat: null,
+                                    debugColor: "red",
+                                },
+                                {
+                                    name: "yellow_rectangle_box_left",
+                                    type: "rect",
+                                    stimulusAspectRatio: 4/3,
+                                    rposx: 0.03,
+                                    rposy: 0.66,
+                                    rwidth: 0.19,
+                                    rheight: 0.29,
+                                    startat: null,
+                                    stopat: null,
+                                    debugColor: "yellow",
+                                },
+                                {
+                                    name: "yellow_rectangle_box_right",
+                                    type: "rect",
+                                    stimulusAspectRatio: 4/3,
+                                    rposx: 0.78,
+                                    rposy: 0.66,
+                                    rwidth: 0.19,
+                                    rheight: 0.29,
+                                    startat: null,
+                                    stopat: null,
+                                    debugColor: "yellow",
+                                },
+                            ],
+
+                        }
+                    }
+                },
+                {
+                    type: 'webcam-recorder',
+                    params: {
+                        videoName: 'trial_cough_'+i,
+                    }
+                }
+            ],
+        }
+        timeline.push(audio_trial_cough);
+      }
+
+    } 
+
+
+    timeline.push(createValidationTrial2(2, 'background-audio-clapping'));
+    timeline.push(stopFullscreen);
+    // timeline.push(startUpload_1);
+    // timeline.push(startUpload_2);
+    timeline.push(uploadTrial);
+    timeline.push(ifUploadSuccess);
+    timeline.push(ifUploadFail);
+
+
+    // var timeline = [
+    //     preload,
+    //     welcome,
+    //     permission,
+    //     startFullscreen,
+    //     initCameraTrial,
+    //     calibrationTrial,
+    //     createValidationTrial(1),
+    //     audio_trial_1,
+    //     audio_trial_2,
+    //     createValidationTrial(2),
+    //     stopFullscreen,
+    //     startUpload,
+    //     uploadTrial,
+    //     ifUploadSuccess,
+    //     ifUploadFail
+    // ];
+
+
+    jsPsych.init({
+        timeline: timeline,
+        use_webaudio: false,
+        on_finish: function() {
+
+            if(printDataDebug){
+                var jspsychelemnt = document.querySelector(".jspsych-display-element");
+                jspsychelemnt.style.overflowY = "auto";
+                jsPsych.data.displayData();
+            }
+
+            if(downloadTrialData){downloadData()}
+        },
+        extensions: [
+            {type: 'webgazer'}
+        ]
+    });
+
+
+    </script>
+</html>

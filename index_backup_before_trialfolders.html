@@ -1,0 +1,1629 @@
+<!DOCTYPE html>
+<html>
+    <head>
+        <title>Many Webcams - Eye-tracking Experiment</title>
+
+        <script src="jszip.min.js"></script>
+        <script src="manykeys.js"></script>
+
+        <script src="config.js"></script>
+        <script>
+// 시선추적 결과 분석: 히트맵 / 타겟 AOI 응시 비율 / 시간에 따른 시선 정확도
+// index.html(실험 종료 시)과 analysis.html(저장된 JSON/ZIP 불러오기)에서 함께 사용
+var GazeAnalysis = (function () {
+
+    var TARGET_IMAGE = 'image1.png'; // 각 trial 폴더의 image1.png = 청각 문장과 일치하는 타겟 그림
+    var AOI_MARGIN = 0.10;           // 좌/우 절반 영역에서 바깥 10% 테두리 제외
+    var THRESHOLD = 0.5;             // 타겟 응시 비율 50% 이상 → 인지함
+    var BIN_MS = 100;                // 시간 그래프 구간 크기
+    var RESPONSE_SIDE = { q: 'left', p: 'right' }; // 실험 응답 키: q = 왼쪽 그림, p = 오른쪽 그림
+    var PHASE_LABEL = { exercise: '연습', baseline: '본실험(Baseline)', cough: '본실험(Cough)' };
+
+    function aoiBoxes(w, h) {
+        var hw = w / 2, mx = hw * AOI_MARGIN, my = h * AOI_MARGIN;
+        return {
+            left:  { x: mx,      y: my, w: hw - 2 * mx, h: h - 2 * my },
+            right: { x: hw + mx, y: my, w: hw - 2 * mx, h: h - 2 * my }
+        };
+    }
+
+    function inBox(p, b) { return p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h; }
+
+    function targetSide(tr) {
+        if (tr.left_image && tr.left_image.indexOf(TARGET_IMAGE) >= 0) return 'left';
+        if (tr.right_image && tr.right_image.indexOf(TARGET_IMAGE) >= 0) return 'right';
+        return null; // 이전 버전 데이터(좌/우 그림 정보 없음)
+    }
+
+    function analyzeTrial(tr) {
+        var w = tr.windowWidth || window.innerWidth, h = tr.windowHeight || window.innerHeight;
+        var box = aoiBoxes(w, h), side = targetSide(tr);
+        var pts = (tr.webgazer_data || []).filter(function (p) { return isFinite(p.x) && isFinite(p.y) && isFinite(p.t); });
+        var nL = 0, nR = 0, bins = [];
+        pts.forEach(function (p) {
+            var a = inBox(p, box.left) ? 'left' : inBox(p, box.right) ? 'right' : null;
+            if (a === 'left') nL++; else if (a === 'right') nR++;
+            if (!a || !side) return;
+            var b = Math.floor(Math.max(0, p.t) / BIN_MS);
+            bins[b] = bins[b] || { hit: 0, n: 0 };
+            bins[b].n++;
+            if (a === side) bins[b].hit++;
+        });
+        var nT = side === 'left' ? nL : side === 'right' ? nR : null;
+        var chosen = RESPONSE_SIDE[String(tr.response || '').toLowerCase()] || null;
+        return {
+            chosen: chosen, correct: side && chosen ? chosen === side : null,
+            raw: tr, w: w, h: h, box: box, side: side, pts: pts,
+            nAll: pts.length, nLeft: nL, nRight: nR,
+            ratio: side && (nL + nR) > 0 ? nT / (nL + nR) : null,
+            bins: bins
+        };
+    }
+
+    // ---------- 히트맵 ----------
+    var palette = (function () {
+        var c = document.createElement('canvas'); c.width = 256; c.height = 1;
+        var g = c.getContext('2d'), grad = g.createLinearGradient(0, 0, 256, 0);
+        [[0, '#2b4cff'], [0.35, '#00d5ff'], [0.55, '#3cff3c'], [0.75, '#ffee00'], [1, '#ff2a00']]
+            .forEach(function (s) { grad.addColorStop(s[0], s[1]); });
+        g.fillStyle = grad; g.fillRect(0, 0, 256, 1);
+        return g.getImageData(0, 0, 256, 1).data;
+    })();
+
+    function drawHeat(canvas, pts) {
+        var ctx = canvas.getContext('2d'), W = canvas.width, H = canvas.height, r = Math.max(10, W * 0.045);
+        ctx.clearRect(0, 0, W, H);
+        if (!pts.length) return;
+        pts.forEach(function (p) {
+            var g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
+            g.addColorStop(0, 'rgba(0,0,0,0.08)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+            ctx.fillStyle = g; ctx.fillRect(p.x - r, p.y - r, 2 * r, 2 * r);
+        });
+        var img = ctx.getImageData(0, 0, W, H), d = img.data, max = 0, i;
+        for (i = 3; i < d.length; i += 4) if (d[i] > max) max = d[i];
+        for (i = 0; i < d.length; i += 4) {
+            var a = d[i + 3] / max;
+            if (!a) continue;
+            var k = Math.min(255, Math.round(a * 255)) * 4;
+            d[i] = palette[k]; d[i + 1] = palette[k + 1]; d[i + 2] = palette[k + 2];
+            d[i + 3] = Math.round(Math.min(1, a * 1.5) * 190);
+        }
+        ctx.putImageData(img, 0, 0);
+    }
+
+    // 화면 비율 그대로 축소한 무대 위에 그림(참고용), AOI 테두리, 히트맵을 겹쳐 그림
+    function heatmapEl(list, width) {
+        var w = list[0].w, h = list[0].h, height = Math.round(width * h / w), s = width / w;
+        var stage = el('div', 'ga-stage'); stage.style.width = width + 'px'; stage.style.height = height + 'px';
+        var r0 = list[0];
+        ['left', 'right'].forEach(function (k) {
+            var b = r0.box[k];
+            if (list.length === 1 && r0.raw[k + '_image']) {
+                var im = el('img', 'ga-pic'); im.src = r0.raw[k + '_image'];
+                place(im, b, s); im.onerror = function () { im.remove(); };
+                stage.appendChild(im);
+            }
+            var a = el('div', 'ga-aoi' + (list.length === 1 && r0.side === k ? ' ga-target' : ''));
+            place(a, b, s);
+            if (list.length === 1 && r0.side) a.setAttribute('data-label', r0.side === k ? '타겟' : '비타겟');
+            stage.appendChild(a);
+        });
+        var cv = el('canvas', 'ga-heat'); cv.width = width; cv.height = height; stage.appendChild(cv);
+        var pts = [];
+        list.forEach(function (r) {
+            r.pts.forEach(function (p) {
+                // 여러 trial 합산 시 타겟이 항상 같은 쪽에 오도록 하지 않고 실제 화면 좌표 그대로 표시
+                pts.push({ x: p.x / r.w * width, y: p.y / r.h * height });
+            });
+        });
+        drawHeat(cv, pts);
+        return stage;
+    }
+
+    function place(node, b, s) {
+        node.style.left = b.x * s + 'px'; node.style.top = b.y * s + 'px';
+        node.style.width = b.w * s + 'px'; node.style.height = b.h * s + 'px';
+    }
+
+    // ---------- 시간-시선 정확도 라인 그래프 (SVG) ----------
+    function lineChartEl(binsList, opts) {
+        var sum = [];
+        binsList.forEach(function (bins) {
+            bins.forEach(function (b, i) { if (!b) return; sum[i] = sum[i] || { hit: 0, n: 0 }; sum[i].hit += b.hit; sum[i].n += b.n; });
+        });
+        var W = opts.width || 560, H = opts.height || 220, L = 54, R = 14, T = 12, B = 38;
+        var nb = Math.max(sum.length, 1), maxT = nb * BIN_MS;
+        var X = function (t) { return L + t / maxT * (W - L - R); }, Y = function (v) { return T + (1 - v) * (H - T - B); };
+        var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" style="max-width:' + W + 'px" role="img" aria-label="시간에 따른 타겟 AOI 시선 정확도">';
+        [0, 0.25, 0.5, 0.75, 1].forEach(function (v) {
+            svg += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + Y(v) + '" y2="' + Y(v) + '" class="' + (v === 0.5 ? 'ga-ref' : 'ga-gl') + '"/>' +
+                '<text x="' + (L - 6) + '" y="' + (Y(v) + 4) + '" text-anchor="end" class="ga-tick">' + v * 100 + '%</text>';
+        });
+        var step = maxT <= 3000 ? 500 : maxT <= 8000 ? 1000 : 2000;
+        for (var t = 0; t <= maxT; t += step) {
+            svg += '<text x="' + X(t) + '" y="' + (H - B + 16) + '" text-anchor="middle" class="ga-tick">' + (t / 1000) + '</text>';
+        }
+        svg += '<text x="' + ((L + W - R) / 2) + '" y="' + (H - 4) + '" text-anchor="middle" class="ga-axis">시간 (초)</text>' +
+            '<text transform="translate(12,' + ((T + H - B) / 2) + ') rotate(-90)" text-anchor="middle" class="ga-axis">시선 정확도</text>';
+        var d = '', pen = false;
+        for (var i = 0; i < nb; i++) {
+            var b = sum[i];
+            if (!b || !b.n) { pen = false; continue; }
+            d += (pen ? 'L' : 'M') + X((i + 0.5) * BIN_MS).toFixed(1) + ',' + Y(b.hit / b.n).toFixed(1);
+            pen = true;
+        }
+        svg += '<path d="' + d + '" class="ga-line"/></svg>';
+        var wrap = el('div', 'ga-chart'); wrap.innerHTML = d ? svg : '<p class="ga-muted">AOI 안의 시선 데이터가 없어 그래프를 그릴 수 없습니다.</p>';
+        return wrap;
+    }
+
+    // ---------- 페이지 ----------
+    function el(tag, cls, html) { var n = document.createElement(tag); if (cls) n.className = cls; if (html != null) n.innerHTML = html; return n; }
+    function pct(v) { return v == null ? '–' : (v * 100).toFixed(1) + '%'; }
+    function verdict(v) {
+        if (v == null) return '<span class="ga-badge ga-na">판정 불가</span>';
+        return v >= THRESHOLD ? '<span class="ga-badge ga-ok">인지함</span>' : '<span class="ga-badge ga-no">인지 못함</span>';
+    }
+    function answer(r) {
+        if (r.correct == null) return '<span class="ga-badge ga-na">' + (r.chosen ? '판정 불가' : '응답 없음') + '</span>';
+        return r.correct ? '<span class="ga-badge ga-ok">정답</span>' : '<span class="ga-badge ga-no">오답</span>';
+    }
+    function stimLabel(tr) { return String(tr.stimulus || '').replace(/^materials\//, '').replace(/\/sound\.mp3$/, ''); }
+    function thumb(r, target) {
+        if (!r.side) return '–';
+        var k = (r.side === 'left') === target ? 'left_image' : 'right_image';
+        return '<img class="ga-thumb" src="' + r.raw[k] + '" alt="' + (target ? '타겟' : '비타겟') + ' 그림">';
+    }
+    function mean(a) { return a.length ? a.reduce(function (s, v) { return s + v; }, 0) / a.length : null; }
+
+    function render(data, opts) {
+        opts = opts || {};
+        injectStyle();
+        var trials = data.filter(function (d) { return d.task === 'audio' && d.webgazer_data; }).map(analyzeTrial);
+        var root = document.body.appendChild(el('div', 'ga-overlay'));
+        document.body.style.cursor = 'auto';
+        var page = root.appendChild(el('div', 'ga-page'));
+
+        var head = page.appendChild(el('header', 'ga-head'));
+        head.appendChild(el('h1', null, '시선추적 결과 분석'));
+        head.appendChild(el('p', 'ga-muted', (opts.title ? '참가자 ' + opts.title + ' · ' : '') +
+            'AOI = 화면 좌/우 절반에서 바깥 10% 테두리를 뺀 중앙 영역 · 타겟 응시 비율 = 타겟 AOI 시선 ÷ (타겟 + 비타겟 AOI 시선)'));
+        if (opts.onDownload) {
+            var btn = head.appendChild(el('button', 'ga-btn', '원자료(JSON·영상) 다운로드'));
+            btn.onclick = opts.onDownload;
+        }
+
+        if (!trials.length) { page.appendChild(el('p', null, '분석할 시선 데이터(audio trial)가 없습니다.')); return; }
+
+        var main = trials.filter(function (r) { return r.raw.phase !== 'exercise'; });
+        var base = main.length ? main : trials;
+        var ratios = base.map(function (r) { return r.ratio; }).filter(function (v) { return v != null; });
+        var answered = base.filter(function (r) { return r.correct != null; }), nCorrect = answered.filter(function (r) { return r.correct; }).length;
+        var m = mean(ratios), nOk = ratios.filter(function (v) { return v >= THRESHOLD; }).length;
+
+        var sum = page.appendChild(el('section', 'ga-summary'));
+        [['분석 trial', base.length + '개' + (main.length ? ' (연습 제외)' : '')],
+         ['평균 타겟 응시 비율', pct(m)],
+         ['인지한 trial', ratios.length ? nOk + ' / ' + ratios.length : '–'],
+         ['종합 판정', verdict(m)],
+         ['버튼 응답 정답', answered.length ? nCorrect + ' / ' + answered.length + ' (' + pct(nCorrect / answered.length) + ')' : '–']].forEach(function (s) {
+            var c = sum.appendChild(el('div', 'ga-stat'));
+            c.appendChild(el('div', 'ga-stat-label', s[0])); c.appendChild(el('div', 'ga-stat-value', s[1]));
+        });
+        if (trials.some(function (r) { return !r.side; }))
+            page.appendChild(el('p', 'ga-warn', '일부 trial에 좌/우 그림 정보(left_image/right_image)가 없어 타겟을 알 수 없습니다(이전 버전 실험 데이터). 해당 trial은 \'판정 불가\'로 표시됩니다.'));
+
+        var row = page.appendChild(el('section', 'ga-row'));
+        var c1 = row.appendChild(el('div', 'ga-card'));
+        c1.appendChild(el('h2', null, '전체 시선 히트맵'));
+        c1.appendChild(heatmapEl(base, 420));
+        var c2 = row.appendChild(el('div', 'ga-card'));
+        c2.appendChild(el('h2', null, '시간에 따른 시선 정확도 (전체 trial)'));
+        c2.appendChild(lineChartEl(base.map(function (r) { return r.bins; }), {}));
+        c2.appendChild(el('p', 'ga-muted', '각 ' + BIN_MS + 'ms 구간에서 AOI 안 시선 중 타겟 AOI에 있던 비율. 점선 = 50%.'));
+
+        var tbl = '<table class="ga-table"><thead><tr><th>#</th><th>단계</th><th>자극</th><th>타겟 그림</th><th>비타겟 그림</th><th>타겟 위치</th><th>타겟 AOI</th><th>비타겟 AOI</th><th>AOI 밖</th><th>타겟 응시 비율</th><th>시선 판정</th><th>선택한 그림</th><th>버튼 응답</th></tr></thead><tbody>';
+        trials.forEach(function (r, i) {
+            var nT = r.side === 'left' ? r.nLeft : r.side === 'right' ? r.nRight : null;
+            var nD = r.side === 'left' ? r.nRight : r.side === 'right' ? r.nLeft : null;
+            tbl += '<tr><td>' + (i + 1) + '</td><td>' + (PHASE_LABEL[r.raw.phase] || r.raw.phase || '–') + '</td><td>' + stimLabel(r.raw) +
+                '</td><td>' + thumb(r, true) + '</td><td>' + thumb(r, false) + '</td><td>' + (r.side === 'left' ? '왼쪽' : r.side === 'right' ? '오른쪽' : '–') + '</td><td>' + (nT == null ? '–' : nT) +
+                '</td><td>' + (nD == null ? '–' : nD) + '</td><td>' + (r.nAll - r.nLeft - r.nRight) + '</td><td>' + pct(r.ratio) + '</td><td>' + verdict(r.ratio) + '</td><td>' + (r.chosen === 'left' ? '왼쪽' : r.chosen === 'right' ? '오른쪽' : '–') + '</td><td>' + answer(r) + '</td></tr>';
+        });
+        var tc = page.appendChild(el('section', 'ga-card'));
+        tc.appendChild(el('h2', null, 'Trial별 요약'));
+        tc.appendChild(el('div', 'ga-scroll', tbl + '</tbody></table>'));
+
+        page.appendChild(el('h2', 'ga-h2', 'Trial별 상세'));
+        var grid = page.appendChild(el('section', 'ga-grid'));
+        trials.forEach(function (r, i) {
+            var c = grid.appendChild(el('div', 'ga-card'));
+            c.appendChild(el('h3', null, '#' + (i + 1) + ' ' + (PHASE_LABEL[r.raw.phase] || '') + ' · ' + stimLabel(r.raw)));
+            c.appendChild(el('p', null, '타겟 응시 비율 <b>' + pct(r.ratio) + '</b> ' + verdict(r.ratio) + ' · 버튼 응답 ' + answer(r) + ' <span class="ga-muted">(시선 샘플 ' + r.nAll + '개)</span>'));
+            c.appendChild(heatmapEl([r], 340));
+            c.appendChild(lineChartEl([r.bins], { width: 400, height: 180 }));
+        });
+    }
+
+    function injectStyle() {
+        if (document.getElementById('ga-style')) return;
+        var s = document.createElement('style'); s.id = 'ga-style';
+        s.textContent = [
+            ':root{--ga-bg:#f6f7f9;--ga-card:#fff;--ga-text:#1d2330;--ga-muted:#667085;--ga-line:#2f6fed;--ga-grid:#e4e7ec;--ga-ok:#16794a;--ga-no:#b42318;--ga-target:#16a34a}',
+            '@media (prefers-color-scheme: dark){:root{--ga-bg:#111418;--ga-card:#1b1f26;--ga-text:#e6e8eb;--ga-muted:#98a2b3;--ga-line:#6ea0ff;--ga-grid:#2c323b;--ga-ok:#4ade80;--ga-no:#f87171}}',
+            '.ga-overlay{position:fixed;inset:0;overflow:auto;background:var(--ga-bg);z-index:9999;cursor:auto}',
+            '.ga-page{max-width:1200px;margin:0 auto;padding:24px 16px 64px;color:var(--ga-text);font-family:-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;text-align:left;font-size:14px;line-height:1.5}',
+            '.ga-page p{font-size:14px;margin:6px 0}.ga-page h1{font-size:24px;margin:0 0 4px}.ga-page h2{font-size:16px;margin:0 0 10px}.ga-page h3{font-size:14px;margin:0 0 4px}.ga-h2{margin:28px 0 10px!important}',
+            '.ga-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin-bottom:16px}.ga-head h1{flex:1 0 100%}.ga-head p{flex:1}',
+            '.ga-btn{font:inherit;padding:8px 14px;border-radius:8px;border:1px solid var(--ga-grid);background:var(--ga-card);color:var(--ga-text);cursor:pointer}',
+            '.ga-muted{color:var(--ga-muted)}.ga-page .ga-warn{background:#fff4e5;color:#7a4a00;padding:10px 12px;border-radius:8px}',
+            '.ga-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-bottom:16px}',
+            '.ga-stat,.ga-card{background:var(--ga-card);border:1px solid var(--ga-grid);border-radius:12px;padding:14px 16px}',
+            '.ga-stat-label{color:var(--ga-muted);font-size:13px}.ga-stat-value{font-size:22px;font-weight:600;margin-top:2px}',
+            '.ga-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:12px;margin-bottom:12px}',
+            '.ga-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(380px,1fr));gap:12px}',
+            '.ga-stage{position:relative;background:#fff;border:1px solid var(--ga-grid);border-radius:6px;overflow:hidden;max-width:100%;margin:8px 0}',
+            '.ga-pic{position:absolute;object-fit:contain}.ga-thumb{height:48px;width:64px;object-fit:contain;background:#fff;border-radius:4px;vertical-align:middle}.ga-heat{position:absolute;left:0;top:0;pointer-events:none}',
+            '.ga-aoi{position:absolute;border:2px dashed #98a2b3;border-radius:4px}.ga-aoi.ga-target{border:2px solid var(--ga-target)}',
+            '.ga-aoi[data-label]::after{content:attr(data-label);position:absolute;left:4px;top:2px;font-size:11px;color:#344054;background:rgba(255,255,255,.85);padding:0 4px;border-radius:3px}',
+            '.ga-badge{display:inline-block;padding:1px 8px;border-radius:999px;font-size:12px;font-weight:600;border:1px solid currentColor}',
+            '.ga-ok{color:var(--ga-ok)}.ga-no{color:var(--ga-no)}.ga-na{color:var(--ga-muted)}',
+            '.ga-scroll{overflow-x:auto}.ga-table{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:tabular-nums}',
+            '.ga-table th,.ga-table td{padding:6px 8px;border-bottom:1px solid var(--ga-grid);text-align:left;white-space:nowrap}.ga-table th{color:var(--ga-muted);font-weight:600}',
+            '.ga-chart svg{display:block}.ga-gl{stroke:var(--ga-grid);stroke-width:1}.ga-ref{stroke:var(--ga-muted);stroke-dasharray:4 4}',
+            '.ga-tick{fill:var(--ga-muted);font-size:11px}.ga-axis{fill:var(--ga-muted);font-size:12px}.ga-line{fill:none;stroke:var(--ga-line);stroke-width:2;stroke-linejoin:round}'
+        ].join('\n');
+        document.head.appendChild(s);
+    }
+
+    return { render: render, analyzeTrial: analyzeTrial, aoiBoxes: aoiBoxes };
+})();
+        </script>
+
+        <script src="jspsych-6.3.1/jspsych.js"></script>
+        <script src="jspsych-6.3.1/examples/js/webgazer/webgazer.js"></script>
+        <script src="jspsych-6.3.1/plugins/jspsych-preload.js"></script>
+
+        <script src="jspsych-6.3.1/plugins/jspsych-html-keyboard-response.js"></script>
+        <script src="jspsych-6.3.1/plugins/jspsych-html-button-response.js"></script>
+
+        <script src="jspsych-6.3.1/plugins/jspsych-audio-keyboard-response.js"></script>
+        <script src="jspsych-6.3.1/plugins/jspsych-image-keyboard-response.js"></script>
+
+        <!-- <script src="jspsych-6.3.1/plugins/jspsych-video-keyboard-response.js"></script> -->
+        <script src="jspsych-6.3.1/plugins/jspsych-fullscreen.js"></script>
+        <script src="jspsych-6.3.1/plugins/jspsych-call-function.js"></script>
+        <script src="jspsych-6.3.1/plugins/jspsych-webgazer-calibrate.js"></script>
+        <script src="jspsych-6.3.1/plugins/jspsych-webgazer-init-camera.js"></script>
+        <script src="jspsych-6.3.1/plugins/jspsych-webgazer-validate.js"></script>
+
+        <script src="jspsych-6.3.1/extensions/jspsych-ext-webgazer.js"></script>
+        <script src="jspsych-6.3.1/extensions/jspsych-ext-webcam-recorder.js"></script>
+        <script src="jspsych-6.3.1/extensions/jspsych-ext-background-audio.js"></script>
+
+        <script src="https://code.jquery.com/jquery-1.12.4.min.js"></script>
+
+        <script>
+            var languageCode = jsPsych.data.urlVariables().lang;
+            document.write('<script src="lang/lang_child_ko.js"><\/script>');
+        </script>
+
+        <link href="jspsych-6.3.1/css/jspsych.css" rel="stylesheet" type="text/css">
+        <link href="patch.css" rel="stylesheet" type="text/css">
+
+        <style>
+          p {
+            font-size: 12px;
+          }
+        </style>
+
+        <meta charset="utf-8"/>
+    </head>
+    <body></body>
+    <script>
+
+    document.body.style.cursor = 'none';
+
+
+    var exercise_len = 3
+    var baseline_len = 24
+    var cough_len = 12
+
+
+    // var exercise_len = 3
+    // var baseline_len = 3
+    // var cough_len = 3
+
+
+    // var trialOrder = "A"
+    var trialOrder = jsPsych.data.urlVariables().trial_order;
+
+    var sessionType = jsPsych.data.urlVariables().session_type;
+
+
+
+    if(trialOrder != "A" && trialOrder != "B"){
+        trialOrder = Math.random() >= 0.5 ? "A" : "B"
+    }
+
+
+
+    function getRandomIntInclusive(min, max) {
+      min = Math.ceil(min);
+      max = Math.floor(max);
+      return Math.floor(Math.random() * (max - min + 1)) + min; //최댓값도 포함, 최솟값도 포함
+    }
+
+
+
+
+
+    ///exercise
+
+    var trialNumList_exercise = [];
+    for(var i = 1; i <= exercise_len; i++) {
+        trialNumList_exercise.push(i);
+    }
+
+    console.log("trialNumList_exercise "+trialNumList_exercise)
+
+
+    var selectedTrials_exercise = []
+    for (i = 1; i <= exercise_len; i++) {
+      var randomNum = getRandomIntInclusive(0, trialNumList_exercise.length-1)
+      selectedTrials_exercise.push(trialNumList_exercise[randomNum])
+      trialNumList_exercise.splice(randomNum,1)
+    }
+
+    console.log("selectedTrials_exercise "+selectedTrials_exercise)
+
+
+
+    var paths_exercise = {}
+
+    for (i = 1; i <= exercise_len; i++) {
+      paths_exercise['TRIAL_'+i] = 'materials/exercise/trial_'+selectedTrials_exercise[i-1]+'/'
+    }
+
+    console.log(paths_exercise)
+
+
+    var finalAudio_exercise = []
+    for (var key in paths_exercise) {
+      finalAudio_exercise.push(paths_exercise[key]+'sound.mp3');
+    }
+
+    console.log(finalAudio_exercise)
+
+
+
+    var stimuliOrders_exercise = {
+        A: finalAudio_exercise,
+        B: finalAudio_exercise
+    }
+
+    var stimuliOrders_image_exercise = []
+    for (var key in paths_exercise) {
+
+      numList = [1,2]
+      selectedNum_exercise = []
+      for (i = 1; i <= exercise_len; i++) {
+        var randomNum = getRandomIntInclusive(0, numList.length-1)
+        selectedNum_exercise.push(numList[randomNum])
+        numList.splice(randomNum,1)
+      }
+
+      stimuliOrders_image_exercise.push(paths_exercise[key]+'image'+selectedNum_exercise[0]+'.png');
+      stimuliOrders_image_exercise.push(paths_exercise[key]+'image'+selectedNum_exercise[1]+'.png');
+    }
+
+    console.log("stimuliOrders_image_exercise",stimuliOrders_image_exercise)
+
+
+
+
+    var stimuliUsed_exercise = stimuliOrders_exercise[trialOrder];
+
+
+
+
+
+
+
+
+
+
+
+
+
+    ///baseline
+
+    var trialNumList_baseline = [];
+    for(var i = 1; i <= baseline_len; i++) {
+        trialNumList_baseline.push(i);
+    }
+
+    console.log("trialNumList_baseline "+trialNumList_baseline)
+
+
+    var selectedTrials_baseline = []
+    for (i = 1; i <= baseline_len; i++) {
+      var randomNum = getRandomIntInclusive(0, trialNumList_baseline.length-1)
+      selectedTrials_baseline.push(trialNumList_baseline[randomNum])
+      trialNumList_baseline.splice(randomNum,1)
+    }
+
+    console.log("selectedTrials_baseline "+selectedTrials_baseline)
+
+
+
+    if (trialOrder == "A") {
+      var paths_baseline = {}
+
+      for (i = 1; i <= baseline_len; i++) {
+        paths_baseline['TRIAL_'+i] = 'materials/main_2rg/'+trialOrder+'/trial_'+selectedTrials_baseline[i-1]+'/'
+      }
+
+      console.log(paths_baseline)
+
+
+      var finalAudio_baseline = []
+      for (var key in paths_baseline) {
+        finalAudio_baseline.push(paths_baseline[key]+'sound.mp3');
+      }
+
+      console.log(finalAudio_baseline)
+
+
+
+      var stimuliOrders_baseline = {
+          A: finalAudio_baseline
+      }
+    } else if (trialOrder == "B"){
+      var paths_baseline = {}
+
+      for (i = 1; i <= baseline_len; i++) {
+        paths_baseline['TRIAL_'+i] = 'materials/main_2rg/'+trialOrder+'/trial_'+selectedTrials_baseline[i-1]+'/'
+      }
+
+      console.log(paths_baseline)
+
+
+      var finalAudio_baseline = []
+      for (var key in paths_baseline) {
+        finalAudio_baseline.push(paths_baseline[key]+'sound.mp3');
+      }
+
+      console.log(finalAudio_baseline)
+
+
+
+      var stimuliOrders_baseline = {
+          B: finalAudio_baseline
+      }
+    }
+
+
+
+    var stimuliOrders_image_baseline = []
+    for (var key in paths_baseline) {
+
+      numList = [1,2]
+      selectedNum_baseline = []
+      for (i = 1; i <= baseline_len; i++) {
+        var randomNum = getRandomIntInclusive(0, numList.length-1)
+        selectedNum_baseline.push(numList[randomNum])
+        numList.splice(randomNum,1)
+      }
+
+      stimuliOrders_image_baseline.push(paths_baseline[key]+'image'+selectedNum_baseline[0]+'.png');
+      stimuliOrders_image_baseline.push(paths_baseline[key]+'image'+selectedNum_baseline[1]+'.png');
+    }
+
+    console.log(stimuliOrders_image_baseline)
+
+
+    // var trialOrder = jsPsych.data.urlVariables().trial_order;
+    //
+    // if(trialOrder != "A" && trialOrder != "B" && trialOrder != "C" && trialOrder != "D" && trialOrder != "E"){
+    //     trialOrder = Math.random() >= 0.5 ? "A" : "B"
+    // }
+
+    var stimuliUsed_baseline = stimuliOrders_baseline[trialOrder];
+
+
+
+
+
+
+
+
+
+
+
+
+
+    ///cough
+
+    var trialNumList_cough = [];
+    for(var i = 1; i <= cough_len; i++) {
+        trialNumList_cough.push(i);
+    }
+
+    console.log("trialNumList_cough "+trialNumList_cough)
+
+
+    var selectedTrials_cough = []
+    for (i = 1; i <= cough_len; i++) {
+      var randomNum = getRandomIntInclusive(0, trialNumList_cough.length-1)
+      selectedTrials_cough.push(trialNumList_cough[randomNum])
+      trialNumList_cough.splice(randomNum,1)
+    }
+
+    console.log("selectedTrials_cough "+selectedTrials_cough)
+
+
+
+
+    if (trialOrder == "A") {
+      var paths_cough = {}
+
+      for (i = 1; i <= cough_len; i++) {
+        paths_cough['TRIAL_'+i] = 'materials/cough_2rg/'+trialOrder+'/trial_'+selectedTrials_cough[i-1]+'/'
+      }
+
+      console.log(paths_cough)
+
+
+      var finalAudio_cough = []
+      for (var key in paths_cough) {
+        finalAudio_cough.push(paths_cough[key]+'sound.mp3');
+      }
+
+      console.log(finalAudio_cough)
+
+
+
+      var stimuliOrders_cough = {
+          A: finalAudio_cough
+      }
+    } else if (trialOrder == "B"){
+      var paths_cough = {}
+
+      for (i = 1; i <= cough_len; i++) {
+        paths_cough['TRIAL_'+i] = 'materials/cough_2rg/'+trialOrder+'/trial_'+selectedTrials_cough[i-1]+'/'
+      }
+
+      console.log(paths_cough)
+
+
+      var finalAudio_cough = []
+      for (var key in paths_cough) {
+        finalAudio_cough.push(paths_cough[key]+'sound.mp3');
+      }
+
+      console.log(finalAudio_cough)
+
+
+
+      var stimuliOrders_cough = {
+          B: finalAudio_cough
+      }
+    }
+
+
+
+    var stimuliOrders_image_cough = []
+    for (var key in paths_cough) {
+
+      numList = [1,2]
+      selectedNum_cough = []
+      for (i = 1; i <= cough_len; i++) {
+        var randomNum = getRandomIntInclusive(0, numList.length-1)
+        selectedNum_cough.push(numList[randomNum])
+        numList.splice(randomNum,1)
+      }
+
+      stimuliOrders_image_cough.push(paths_cough[key]+'image'+selectedNum_cough[0]+'.png');
+      stimuliOrders_image_cough.push(paths_cough[key]+'image'+selectedNum_cough[1]+'.png');
+    }
+
+    console.log(stimuliOrders_image_cough)
+
+
+    // var trialOrder = jsPsych.data.urlVariables().trial_order;
+    //
+    // if(trialOrder != "A" && trialOrder != "B" && trialOrder != "C" && trialOrder != "D" && trialOrder != "E"){
+    //     trialOrder = Math.random() >= 0.5 ? "A" : "B"
+    // }
+
+    var stimuliUsed_cough = stimuliOrders_cough[trialOrder];
+
+
+
+
+
+
+
+
+
+
+
+    function createUUID(){
+        /*We need a way to identify subjects that did not specify an id in the url
+        a cleaner aproach would be to generate these with a sophisticated backend server*/
+
+        let dt = new Date().getTime()
+
+        const uuid = 'xxxxxxxxxxxx4xxxyxxxxxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
+            const r = (dt + Math.random()*16)%16 | 0
+            dt = Math.floor(dt/16)
+            return (c=='x' ? r :(r&0x3|0x8)).toString(16)
+        })
+        return uuid
+    }
+
+    var subjectId = jsPsych.data.urlVariables().id;
+    var subjectString = (subjectId ? (subjectId) : createUUID())+"_";
+
+    // if end to end encryption is used
+    var publicKeyString = jsPsych.data.urlVariables().key;
+    if (publicKeyString){
+        var {key, username} = ManyKeys.verifyAndReadKeystring(publicKeyString);
+    }
+
+    var aoiDebug = false || !!(jsPsych.data.urlVariables().show_aoi);
+    var printDataDebug = false || !!(jsPsych.data.urlVariables().print_data);
+    var preventDataUpload = false || !!(jsPsych.data.urlVariables().prevent_upload);
+
+
+    // video name is the stimulus filepath, cleaning that up
+    function nameFromMediaPath(path){
+        return path.toString().split("/").pop().split(".")[0];
+    }
+
+    function downloadData(){
+        var zip = new JSZip();
+
+        var downloadZip = (zip, username) => {
+            zip.generateAsync({type:"blob"})
+            .then(function(content) {
+                var a = document.createElement('a');
+                a.style.display = 'none';
+                document.body.append(a);
+                var url = URL.createObjectURL(content);
+                a.href = url;
+                a.download = "experiment"+ username +".zip";
+                a.click();
+                URL.revokeObjectURL(url);
+                a.remove();
+            });
+        }
+
+        if (publicKeyString){
+
+            (async function(){
+
+                const dataList = [];
+
+                const jsonDataEnc = await ManyKeys.encrypt(new TextEncoder().encode(jsPsych.data.get().json()), key);
+                dataList.push({name: subjectString+trialOrder+"_data.json.enc", content: jsonDataEnc});
+
+                for ({blob, name} of window.webcamVideoBlobs){
+                    let videoBuffer = await blob.arrayBuffer();
+                    let videoDataEnc = await ManyKeys.encrypt(new Uint8Array(videoBuffer), key);
+                    dataList.push({name: subjectString+trialOrder+"_"+nameFromMediaPath(name)+".webm.enc", content: videoDataEnc});
+                }
+
+                return dataList;
+            })().then(dataList => {
+                for (item of dataList) {
+                    zip.file(item.name, item.content);
+                }
+                downloadZip(zip, "_"+username);
+            });
+
+        }else{
+            zip.file(subjectString+trialOrder+"_data.json", jsPsych.data.get().json());
+            window.webcamVideoBlobs.forEach(({blob, name}, i) => {
+                zip.file(subjectString+trialOrder+"_"+nameFromMediaPath(name)+".webm", blob);
+            });
+            downloadZip(zip, "");
+        }
+    }
+
+
+    var preload = {
+        type: 'preload',
+        images: [],
+        audio: [],
+        videos: []
+    }
+
+
+    var initialMC = {
+        type: "html-keyboard-response",
+        stimulus: `<meta charset="utf-8"/><img src="media/img/character/mc.png" style = "width: 40%; height: 40%; object-fit: scale-down;">`,
+        choices: jsPsych.NO_KEYS,
+        trial_duration: 3000
+    };
+
+    var welcome = {
+        type: "html-button-response",
+        stimulus: lang.welcome,
+        choices: [lang.welcomeButton],
+        data: {
+            userAgent: navigator.userAgent
+        }
+    };
+
+    var permission = {
+        type: "html-button-response",
+        stimulus: lang.permission,
+        choices: [lang.permissionButton],
+        extensions: [
+            {
+                type: 'webcam-recorder',
+                params: {
+                    videoName: "permission"
+                }
+            }
+        ],
+    };
+
+
+    var startFullscreen = {
+        type: 'fullscreen',
+        fullscreen_mode: true,
+        message: lang.startFullscreen,
+        button_label: lang.startFullscreenButton,
+    }
+
+    var initCameraTrial = {
+        type: 'webgazer-init-camera',
+        instructions: lang.initCameraTrial,
+        button_text: lang.initCameraTrialButton,
+        extensions: [
+            {
+                type: 'webcam-recorder',
+                params: {
+                    videoName: "webcam-init"
+                }
+            }
+        ],
+    }
+
+    //calibrate변경을 위한 부분
+    var gifsource_start = "media/img/mc_start.gif"
+    var gifsource_end = "media/img/mc_end.gif"
+    // if (trialOrder == "A") {
+    //   gifsource = 'media/img/cat.gif';
+    // } else if (trialOrder == "B") {
+    //   gifsource = 'media/img/horse.gif';
+    // } else if (trialOrder == "C") {
+    //   gifsource = 'media/img/bird.gif';
+    // } else if (trialOrder == "D") {
+    //   gifsource = 'media/img/panda.gif';
+    // } else if (trialOrder == "E"){
+    //   gifsource = 'media/img/dog.gif';
+    // }
+
+    //켈리브레이션 포인트 랜덤으로 선택하는 부분
+
+    var pointList = [[10,10], [10,50], [10,90], [50,90], [90,90], [90,50], [90,10], [50,10], [30,30], [30,60], [60,60], [60,30]]
+
+    selectedPoints = []
+    for (i = 0; i < 12; i++) {
+      var randomNum = getRandomIntInclusive(0, pointList.length-1)
+      // console.log(randomNum)
+      // console.log(pointList[randomNum])
+      // console.log(pointList.length)
+      selectedPoints.push(pointList[randomNum])
+      pointList.splice(randomNum,1)
+    }
+
+    console.log(selectedPoints)
+
+    // calibration위치 조정
+    var calibrationTrial = {
+        type: 'webgazer-calibrate',
+        calibration_points: selectedPoints,
+        // calibration_points: [[50,50], [12,12], [12,88], [88,88], [88,12]],
+        calibration_mode: 'view',
+        time_per_point: 2050,
+        use_audio: true,
+        use_gif: true,
+        gif_source: gifsource_start,
+        extensions: [
+            {
+                type: 'webcam-recorder',
+                params: {
+                    videoName: "calibration"
+                }
+            },
+        ],
+        data: {
+            task: 'webgazer-calibrate',
+            windowHeight: () => window.innerHeight,
+            windowWidth: () => window.innerWidth,
+        }
+    }
+
+    // console.log("calibrationTrial.calibration_scores: ", calibrationTrial.calibration_scores.scores)
+
+
+    var createValidationTrial = function(number, audioName){
+        return {
+            type: 'webgazer-validate',
+            validation_points: [[0,0],],
+            validation_point_coordinates: 'center-offset-pixels',
+            roi_radius: 200,
+            validation_duration: 100,
+            use_gif: true,
+            gif_source: 'media/img/white.gif',
+            extensions: [
+                {
+                    type: 'webcam-recorder',
+                    params: {
+                        videoName: "validation" + number
+                    }
+                },
+                {
+                    type: audioName,
+                    params: {}
+                }
+            ],
+        }
+    }
+
+
+    var createValidationTrial2 = function(number, audioName){
+        return {
+            type: 'webgazer-validate',
+            validation_points: [[0,0],],
+            validation_point_coordinates: 'center-offset-pixels',
+            roi_radius: 200,
+            validation_duration: 2100,
+            use_gif: true,
+            gif_source: 'media/img/white.gif',
+            extensions: [
+                {
+                    type: 'webcam-recorder',
+                    params: {
+                        videoName: "validation" + number
+                    }
+                },
+                {
+                    type: audioName,
+                    params: {}
+                }
+            ],
+        }
+    }
+
+    var beforeEXER = {
+        type: "html-button-response",
+        stimulus: lang.beforeEXER,
+        choices: [lang.beforeEXERButton]
+    };
+
+    var MC_happy_1 = {
+        type: "html-keyboard-response",
+        stimulus: `<img src="media/img/character/mc_happy.png" style = "width: 40%; height: 40%; object-fit: scale-down;">`,
+        choices: jsPsych.NO_KEYS,
+        trial_duration: 3000
+    };
+
+    var SessionBaseline = {
+        type: "html-button-response",
+        stimulus: lang.SessionBaseline,
+        choices: [lang.SessionBaselineButton]
+    };
+
+
+    var SessionCough_1 = {
+        type: "html-keyboard-response",
+        stimulus: lang.SessionCough_1,
+        choices: jsPsych.NO_KEYS,
+        trial_duration: 3000
+    };
+
+    var SessionCough_2 = {
+        type: "html-button-response",
+        stimulus: lang.SessionCough_2,
+        choices: [lang.SessionCoughButton_2],
+        trial_duration: 3000
+    };
+
+    var SessionCough_3 = {
+        type: "html-button-response",
+        stimulus: lang.SessionCough_3,
+        choices: [lang.SessionCoughButton_3]
+    };
+
+    var SessionYum_1 = {
+        type: "html-keyboard-response",
+        stimulus: lang.SessionYum_1,
+        choices: jsPsych.NO_KEYS,
+        trial_duration: 3000
+    };
+
+    var SessionYum_2 = {
+        type: "html-button-response",
+        stimulus: lang.SessionYum_2,
+        choices: [lang.SessionYumButton_2],
+        trial_duration: 3000
+    };
+
+    var SessionYum_3 = {
+        type: "html-button-response",
+        stimulus: lang.SessionYum_3,
+        choices: [lang.SessionYumButton_3]
+    };
+
+
+
+
+
+    // var audios = {
+    //     timeline: [audio],
+    //     timeline_variables: [
+    //         { stimulus : [stimuliUsed[0]], images : [stimuliOrders_image[0]] },
+    //         { stimulus : [stimuliUsed[1]], images : [stimuliOrders_image[1]] },
+    //     ],
+    //     repetitions: 1
+    // }
+
+    var stopFullscreen = {
+        type: 'fullscreen',
+        fullscreen_mode: false
+    }
+
+    var startUpload_1 = {
+        type: 'html-button-response',
+        stimulus: lang.startUpload_1,
+        choices: [lang.startUploadButton_1],
+        trial_duration: 3000
+    }
+
+    var startUpload_2 = {
+        type: 'html-button-response',
+        stimulus: lang.startUpload_2,
+        choices: [lang.startUploadButton_2]
+    }
+
+    var uploadTrial = {
+        type: 'call-function',
+        async: true,
+        func: function(done){
+
+            if(preventDataUpload){
+                done({upload: false});
+                return;
+            }
+
+            function sendVideoBlobToServer({blob, name}) {
+                return new Promise(function (resolve, reject) {
+                    var xhr = new XMLHttpRequest();
+                    xhr.open('POST', 'write_data.php');
+                    xhr.setRequestHeader('Content-Type', 'application/json');
+
+                    xhr.onreadystatechange = function() {
+                        if(xhr.readyState == 4) {
+                            resolve(xhr.status);
+                        }
+                    };
+
+                    const transmitVideoData = (data, encrypted) => {
+                        xhr.send(JSON.stringify({
+                            filename: subjectString+trialOrder+"_"+nameFromMediaPath(name),
+                            filedata: data,
+                            filetype: "webm" + (encrypted ? ".enc" : ""),
+                            username: (encrypted ? username : "")
+                        }));
+                    }
+
+                    if(publicKeyString){
+                        blob.arrayBuffer().then(buffer =>
+                            ManyKeys.encrypt(new Uint8Array(buffer), key).then(data => transmitVideoData(data, true))
+                        );
+                    }else{
+                        var reader = new FileReader();
+                        reader.onloadend = function (event) {
+                            transmitVideoData(reader.result, false);
+                        }
+                        reader.readAsDataURL(blob);
+                    }
+                });
+            }
+
+            Promise.all(window.webcamVideoBlobs.map(sendVideoBlobToServer)).then((statusCodes) => {
+
+                // if any video upload failed, exit
+                if(!statusCodes.every( v => v == 200)){
+                    done({upload: false});
+                    return;
+                }
+
+                var xhr = new XMLHttpRequest();
+                xhr.open('POST', 'write_data.php');
+                xhr.setRequestHeader('Content-Type', 'application/json');
+
+                xhr.onreadystatechange = function() {
+                    if(xhr.readyState == 4) {
+                        if(xhr.status != 200){
+                            //Json upload failed
+                            done({upload: false});
+                            return;
+                        }
+                        //Json upload successful
+                        done({upload: true});
+                    }
+                };
+
+                const transmitJsonData = (data, encrypted) => {
+                    xhr.send(JSON.stringify({
+                        filename: subjectString+trialOrder+"_data",
+                        filedata: data,
+                        filetype: "json" + (encrypted ? ".enc" : ""),
+                        username: (encrypted ? username : "")
+                    }));
+                }
+
+                if(publicKeyString){
+                    ManyKeys.encrypt(new TextEncoder().encode(jsPsych.data.get().json()), key).then(data => transmitJsonData(data, true));
+                }else{
+                    transmitJsonData(jsPsych.data.get().json(), false);
+                }
+            })
+        }
+    }
+
+    var ifUploadSuccessTrial = {
+        type: "html-keyboard-response",
+        stimulus: lang.ifUploadSuccessTrial,
+        trial_duration: 3000,
+    }
+
+
+    var ifUploadSuccess = {
+        timeline: [ifUploadSuccessTrial],
+        conditional_function: function(){
+            return jsPsych.data.get().last(1).values()[0].value.upload;
+        }
+    }
+
+    var ifUploadFailTrial1 = {
+        type: "html-button-response",
+        stimulus: lang.ifUploadFailTrial1,
+        choices: [lang.ifUploadFailTrial1Button],
+        trial_duration: 3000,
+    }
+
+
+    // var ifUploadFailTrial2 = {
+    //     type: "html-keyboard-response",
+    //     stimulus: lang.ifUploadFailTrial2_1 + (
+    //         config.alternativeDataUploadLink === "" ?
+    //          lang.ifUploadFailTrial2_undefined :
+    //          ('<a target="_blank" href="'+config.alternativeDataUploadLink+'">'+config.alternativeDataUploadLink+'</a>')
+    //         )+ lang.ifUploadFailTrial2_2,
+    // }
+
+    var ifUploadFail = {
+        timeline: [ifUploadFailTrial1],
+        conditional_function: function(){
+            return !jsPsych.data.get().last(1).values()[0].value.upload;
+        }
+    }
+
+    var timeline = []
+    timeline.push(preload);
+    timeline.push(initialMC);
+    timeline.push(welcome);
+    timeline.push(permission);
+    timeline.push(startFullscreen);
+    timeline.push(initCameraTrial);
+    timeline.push(calibrationTrial);
+    timeline.push(createValidationTrial(1, 'background-audio'));
+    timeline.push(beforeEXER);
+
+    console.log("stimuliUsed_exercise...." + stimuliUsed_exercise)
+
+
+
+    for(var i = 0; i < exercise_len; i++) {
+
+      var attention_trial_exercise = {
+          type: "html-keyboard-response",
+          stimulus: `<img src="media/img/character/mc_back.png" style = "width: 40%; height: 40%; object-fit: scale-down;">`,
+          choices: jsPsych.NO_KEYS,
+          trial_duration: 1000
+      };
+
+      if(i != 0){
+          timeline.push(attention_trial_exercise);
+      }
+
+
+      // var before_audio_trial_exercise_0 = {
+      //     type: "html-keyboard-response",
+      //     stimulus: "<div style='width: 100vw; height: 100vh; display: inline-block;'><div style='width: 35%; height: 80%; padding-top: 10%; padding-left: 10%; padding-bottom: 10%; position:relative; float:left;'><img src='"+stimuliOrders_image_exercise[i*2]+"' style = 'width: 100%; height: 100%; object-fit: scale-down;'></div><div style='width: 10%; height: 80%; padding-top: 10%; padding-bottom: 10%; position:relative; float:left;'></div><div style='width: 35%; height: 80%; padding-top: 10%; padding-right: 10%; padding-bottom: 10%; position:relative; float:right;'><img src='"+stimuliOrders_image_exercise[(i*2)+1]+"' style = 'width: 100%; height: 100%; object-fit: scale-down;'></div></div>",
+      //     choices: jsPsych.NO_KEYS,
+      //     trial_duration: 2000
+      // };
+      //
+      //
+      // timeline.push(before_audio_trial_exercise_0);
+
+
+      var audio_trial_exercise = {
+          type: "audio-keyboard-response",
+          stimulus: stimuliUsed_exercise[i],
+          // stimulus: jsPsych.timelineVariable('stimulus'),
+          // controls: false,
+          // height: () => window.innerHeight,
+          // width: () => window.innerWidth,
+          // https://nykim.work/86
+          prompt: "<div style='width: 100vw; height: 100vh; display: inline-block;'><div style='width: 35%; height: 80%; padding-top: 10%; padding-left: 10%; padding-bottom: 10%; position:relative; float:left;'><img src='"+stimuliOrders_image_exercise[i*2]+"' style = 'width: 100%; height: 100%; background-size: contain;'></div><div style='width: 10%; height: 80%; padding-top: 10%; padding-bottom: 10%; position:relative; float:left;'></div><div style='width: 35%; height: 80%; padding-top: 10%; padding-right: 10%; padding-bottom: 10%; position:relative; float:right;'><img src='"+stimuliOrders_image_exercise[(i*2)+1]+"' style = 'width: 100%; height: 100%; background-size: contain;'></div></div>",
+          // prompt: '<div style="width: 100vw; height: 50vh; background-image: url(\'materials/trials/trial_1/image.png\'); background-size : cover; display: inline-block;"></div>',
+          response_ends_trial: true,
+          response_allowed_while_playing: false,
+          // choices: jsPsych.ALL_KEYS,
+          choices: ['q','p'],
+          data: {
+              task: 'audio',
+              phase: 'exercise',
+              left_image: stimuliOrders_image_exercise[i*2],
+              right_image: stimuliOrders_image_exercise[(i*2)+1],
+              windowHeight: () => window.innerHeight,
+              windowWidth: () => window.innerWidth,
+          },
+          extensions: [
+              {
+                  type: 'webgazer',
+                  params: {
+                      targets: ['#scene'],
+                      aoiData: {
+                          debug: aoiDebug,
+                          aois: [
+                              {
+                                  name: "blue_rectangle_bottom_left",
+                                  type: "rect",
+                                  stimulusAspectRatio: 4/3,
+                                  rposx: 0,
+                                  rposy: 0.34,
+                                  rwidth: 0.45,
+                                  rheight: 0.66,
+                                  startat: null,
+                                  stopat: null,
+                                  debugColor: "blue",
+                              },
+                              {
+                                  name: "blue_rectangle_bottom_right",
+                                  type: "rect",
+                                  stimulusAspectRatio: 4/3,
+                                  rposx: 0.55,
+                                  rposy: 0.34,
+                                  rwidth: 0.45,
+                                  rheight: 0.66,
+                                  startat: null,
+                                  stopat: null,
+                                  debugColor: "blue",
+                              },
+                              {
+                                  name: "red_rectangle_pipe_left",
+                                  type: "rect",
+                                  stimulusAspectRatio: 4/3,
+                                  rposx: 0.23,
+                                  rposy: 0.60,
+                                  rwidth: 0.12,
+                                  rheight: 0.20,
+                                  startat: null,
+                                  stopat: null,
+                                  debugColor: "red",
+                              },
+                              {
+                                  name: "red_rectangle_pipe_right",
+                                  type: "rect",
+                                  stimulusAspectRatio: 4/3,
+                                  rposx: 0.65,
+                                  rposy: 0.60,
+                                  rwidth: 0.12,
+                                  rheight: 0.20,
+                                  startat: null,
+                                  stopat: null,
+                                  debugColor: "red",
+                              },
+                              {
+                                  name: "yellow_rectangle_box_left",
+                                  type: "rect",
+                                  stimulusAspectRatio: 4/3,
+                                  rposx: 0.03,
+                                  rposy: 0.66,
+                                  rwidth: 0.19,
+                                  rheight: 0.29,
+                                  startat: null,
+                                  stopat: null,
+                                  debugColor: "yellow",
+                              },
+                              {
+                                  name: "yellow_rectangle_box_right",
+                                  type: "rect",
+                                  stimulusAspectRatio: 4/3,
+                                  rposx: 0.78,
+                                  rposy: 0.66,
+                                  rwidth: 0.19,
+                                  rheight: 0.29,
+                                  startat: null,
+                                  stopat: null,
+                                  debugColor: "yellow",
+                              },
+                          ],
+
+                      }
+                  }
+              },
+              {
+                  type: 'webcam-recorder',
+                  params: {
+                      videoName: 'trial_exercise_'+i,
+                  }
+              }
+          ],
+      }
+      timeline.push(audio_trial_exercise);
+    }
+
+
+
+    if(sessionType == "Baseline"){
+
+      timeline.push(MC_happy_1);
+      timeline.push(SessionBaseline);
+
+      for(var i = 0; i < baseline_len; i++) {
+
+        var attention_trial_baseline = {
+            type: "html-keyboard-response",
+            stimulus: `<img src="media/img/character/mc_back.png" style = "width: 30%; height: 30%; object-fit: scale-down;">`,
+            choices: jsPsych.NO_KEYS,
+            trial_duration: 1000
+        };
+
+        if(i != 0){
+            timeline.push(attention_trial_baseline);
+        }
+
+        // var before_audio_trial_baseline_0 = {
+        //     type: "html-keyboard-response",
+        //     stimulus: "<div style='width: 100vw; height: 100vh; display: inline-block;'><div style='width: 35%; height: 80%; padding-top: 10%; padding-left: 10%; padding-bottom: 10%; position:relative; float:left;'><img src='"+stimuliOrders_image_baseline[i*2]+"' style = 'width: 100%; height: 100%; object-fit: scale-down;'></div><div style='width: 10%; height: 80%; padding-top: 10%; padding-bottom: 10%; position:relative; float:left;'></div><div style='width: 35%; height: 80%; padding-top: 10%; padding-right: 10%; padding-bottom: 10%; position:relative; float:right;'><img src='"+stimuliOrders_image_baseline[(i*2)+1]+"' style = 'width: 100%; height: 100%; object-fit: scale-down;'></div></div>",
+        //     choices: jsPsych.NO_KEYS,
+        //     trial_duration: 2000
+        // };
+        //
+        //
+        // timeline.push(before_audio_trial_baseline_0);
+
+
+
+        var audio_trial_baseline = {
+            type: "audio-keyboard-response",
+            stimulus: stimuliUsed_baseline[i],
+            // stimulus: jsPsych.timelineVariable('stimulus'),
+            // controls: false,
+            // height: () => window.innerHeight,
+            // width: () => window.innerWidth,
+            // https://nykim.work/86
+            prompt: "<div style='width: 100vw; height: 100vh; display: inline-block;'><div style='width: 35%; height: 80%; padding-top: 10%; padding-left: 10%; padding-bottom: 10%; position:relative; float:left;'><img src='"+stimuliOrders_image_baseline[i*2]+"' style = 'width: 100%; height: 100%; background-size: contain;'></div><div style='width: 10%; height: 80%; padding-top: 10%; padding-bottom: 10%; position:relative; float:left;'></div><div style='width: 35%; height: 80%; padding-top: 10%; padding-right: 10%; padding-bottom: 10%; position:relative; float:right;'><img src='"+stimuliOrders_image_baseline[(i*2)+1]+"' style = 'width: 100%; height: 100%; background-size: contain;'></div></div>",
+            // prompt: '<div style="width: 100vw; height: 50vh; background-image: url(\'materials/trials/trial_1/image.png\'); background-size : cover; display: inline-block;"></div>',
+            response_ends_trial: true,
+            response_allowed_while_playing: false,
+            // choices: jsPsych.ALL_KEYS,
+            choices: ['q','p'],
+            data: {
+                task: 'audio',
+                phase: 'baseline',
+                left_image: stimuliOrders_image_baseline[i*2],
+                right_image: stimuliOrders_image_baseline[(i*2)+1],
+                windowHeight: () => window.innerHeight,
+                windowWidth: () => window.innerWidth,
+            },
+            extensions: [
+                {
+                    type: 'webgazer',
+                    params: {
+                        targets: ['#scene'],
+                        aoiData: {
+                            debug: aoiDebug,
+                            aois: [
+                                {
+                                    name: "blue_rectangle_bottom_left",
+                                    type: "rect",
+                                    stimulusAspectRatio: 4/3,
+                                    rposx: 0,
+                                    rposy: 0.34,
+                                    rwidth: 0.45,
+                                    rheight: 0.66,
+                                    startat: null,
+                                    stopat: null,
+                                    debugColor: "blue",
+                                },
+                                {
+                                    name: "blue_rectangle_bottom_right",
+                                    type: "rect",
+                                    stimulusAspectRatio: 4/3,
+                                    rposx: 0.55,
+                                    rposy: 0.34,
+                                    rwidth: 0.45,
+                                    rheight: 0.66,
+                                    startat: null,
+                                    stopat: null,
+                                    debugColor: "blue",
+                                },
+                                {
+                                    name: "red_rectangle_pipe_left",
+                                    type: "rect",
+                                    stimulusAspectRatio: 4/3,
+                                    rposx: 0.23,
+                                    rposy: 0.60,
+                                    rwidth: 0.12,
+                                    rheight: 0.20,
+                                    startat: null,
+                                    stopat: null,
+                                    debugColor: "red",
+                                },
+                                {
+                                    name: "red_rectangle_pipe_right",
+                                    type: "rect",
+                                    stimulusAspectRatio: 4/3,
+                                    rposx: 0.65,
+                                    rposy: 0.60,
+                                    rwidth: 0.12,
+                                    rheight: 0.20,
+                                    startat: null,
+                                    stopat: null,
+                                    debugColor: "red",
+                                },
+                                {
+                                    name: "yellow_rectangle_box_left",
+                                    type: "rect",
+                                    stimulusAspectRatio: 4/3,
+                                    rposx: 0.03,
+                                    rposy: 0.66,
+                                    rwidth: 0.19,
+                                    rheight: 0.29,
+                                    startat: null,
+                                    stopat: null,
+                                    debugColor: "yellow",
+                                },
+                                {
+                                    name: "yellow_rectangle_box_right",
+                                    type: "rect",
+                                    stimulusAspectRatio: 4/3,
+                                    rposx: 0.78,
+                                    rposy: 0.66,
+                                    rwidth: 0.19,
+                                    rheight: 0.29,
+                                    startat: null,
+                                    stopat: null,
+                                    debugColor: "yellow",
+                                },
+                            ],
+
+                        }
+                    }
+                },
+                {
+                    type: 'webcam-recorder',
+                    params: {
+                        videoName: 'trial_baseline_'+i,
+                    }
+                }
+            ],
+        }
+        timeline.push(audio_trial_baseline);
+      }
+
+    } else if (sessionType == "Cough"){
+
+      timeline.push(SessionCough_1);
+      timeline.push(SessionCough_2);
+      timeline.push(SessionCough_3);
+
+      for(var i = 0; i < cough_len; i++) {
+
+        var attention_trial_cough = {
+            type: "html-keyboard-response",
+            stimulus: `<img src="media/img/character/mc_back.png" style = "width: 30%; height: 30%; object-fit: scale-down;">`,
+            choices: jsPsych.NO_KEYS,
+            trial_duration: 1000
+        };
+
+        if(i != 0){
+            timeline.push(attention_trial_cough);
+        }
+
+        // var before_audio_trial_cough_0 = {
+        //     type: "html-keyboard-response",
+        //     stimulus: "<div style='width: 100vw; height: 100vh; display: inline-block;'><div style='width: 35%; height: 80%; padding-top: 10%; padding-left: 10%; padding-bottom: 10%; position:relative; float:left;'><img src='"+stimuliOrders_image_cough[i*2]+"' style = 'width: 100%; height: 100%; object-fit: scale-down;'></div><div style='width: 10%; height: 80%; padding-top: 10%; padding-bottom: 10%; position:relative; float:left;'></div><div style='width: 35%; height: 80%; padding-top: 10%; padding-right: 10%; padding-bottom: 10%; position:relative; float:right;'><img src='"+stimuliOrders_image_cough[(i*2)+1]+"' style = 'width: 100%; height: 100%; object-fit: scale-down;'></div></div>",
+        //     choices: jsPsych.NO_KEYS,
+        //     trial_duration: 2000
+        // };
+        //
+        //
+        // timeline.push(before_audio_trial_cough_0);
+
+
+        var audio_trial_cough = {
+            type: "audio-keyboard-response",
+            stimulus: stimuliUsed_cough[i],
+            // stimulus: jsPsych.timelineVariable('stimulus'),
+            // controls: false,
+            // height: () => window.innerHeight,
+            // width: () => window.innerWidth,
+            // https://nykim.work/86
+            prompt: "<div style='width: 100vw; height: 100vh; display: inline-block;'><div style='width: 35%; height: 80%; padding-top: 10%; padding-left: 10%; padding-bottom: 10%; position:relative; float:left;'><img src='"+stimuliOrders_image_cough[i*2]+"' style = 'width: 100%; height: 100%; background-size: contain;'></div><div style='width: 10%; height: 80%; padding-top: 10%; padding-bottom: 10%; position:relative; float:left;'></div><div style='width: 35%; height: 80%; padding-top: 10%; padding-right: 10%; padding-bottom: 10%; position:relative; float:right;'><img src='"+stimuliOrders_image_cough[(i*2)+1]+"' style = 'width: 100%; height: 100%; background-size: contain;'></div></div>",
+            // prompt: '<div style="width: 100vw; height: 50vh; background-image: url(\'materials/trials/trial_1/image.png\'); background-size : cover; display: inline-block;"></div>',
+            response_ends_trial: true,
+            response_allowed_while_playing: false,
+            // choices: jsPsych.ALL_KEYS,
+            choices: ['q','p'],
+            data: {
+                task: 'audio',
+                phase: 'cough',
+                left_image: stimuliOrders_image_cough[i*2],
+                right_image: stimuliOrders_image_cough[(i*2)+1],
+                windowHeight: () => window.innerHeight,
+                windowWidth: () => window.innerWidth,
+            },
+            extensions: [
+                {
+                    type: 'webgazer',
+                    params: {
+                        targets: ['#scene'],
+                        aoiData: {
+                            debug: aoiDebug,
+                            aois: [
+                                {
+                                    name: "blue_rectangle_bottom_left",
+                                    type: "rect",
+                                    stimulusAspectRatio: 4/3,
+                                    rposx: 0,
+                                    rposy: 0.34,
+                                    rwidth: 0.45,
+                                    rheight: 0.66,
+                                    startat: null,
+                                    stopat: null,
+                                    debugColor: "blue",
+                                },
+                                {
+                                    name: "blue_rectangle_bottom_right",
+                                    type: "rect",
+                                    stimulusAspectRatio: 4/3,
+                                    rposx: 0.55,
+                                    rposy: 0.34,
+                                    rwidth: 0.45,
+                                    rheight: 0.66,
+                                    startat: null,
+                                    stopat: null,
+                                    debugColor: "blue",
+                                },
+                                {
+                                    name: "red_rectangle_pipe_left",
+                                    type: "rect",
+                                    stimulusAspectRatio: 4/3,
+                                    rposx: 0.23,
+                                    rposy: 0.60,
+                                    rwidth: 0.12,
+                                    rheight: 0.20,
+                                    startat: null,
+                                    stopat: null,
+                                    debugColor: "red",
+                                },
+                                {
+                                    name: "red_rectangle_pipe_right",
+                                    type: "rect",
+                                    stimulusAspectRatio: 4/3,
+                                    rposx: 0.65,
+                                    rposy: 0.60,
+                                    rwidth: 0.12,
+                                    rheight: 0.20,
+                                    startat: null,
+                                    stopat: null,
+                                    debugColor: "red",
+                                },
+                                {
+                                    name: "yellow_rectangle_box_left",
+                                    type: "rect",
+                                    stimulusAspectRatio: 4/3,
+                                    rposx: 0.03,
+                                    rposy: 0.66,
+                                    rwidth: 0.19,
+                                    rheight: 0.29,
+                                    startat: null,
+                                    stopat: null,
+                                    debugColor: "yellow",
+                                },
+                                {
+                                    name: "yellow_rectangle_box_right",
+                                    type: "rect",
+                                    stimulusAspectRatio: 4/3,
+                                    rposx: 0.78,
+                                    rposy: 0.66,
+                                    rwidth: 0.19,
+                                    rheight: 0.29,
+                                    startat: null,
+                                    stopat: null,
+                                    debugColor: "yellow",
+                                },
+                            ],
+
+                        }
+                    }
+                },
+                {
+                    type: 'webcam-recorder',
+                    params: {
+                        videoName: 'trial_cough_'+i,
+                    }
+                }
+            ],
+        }
+        timeline.push(audio_trial_cough);
+      }
+
+    } 
+
+
+    timeline.push(createValidationTrial2(2, 'background-audio-clapping'));
+    timeline.push(stopFullscreen);
+    // timeline.push(startUpload_1);
+    // timeline.push(startUpload_2);
+    timeline.push(uploadTrial);
+    timeline.push(ifUploadSuccess);
+    timeline.push(ifUploadFail);
+
+
+    // var timeline = [
+    //     preload,
+    //     welcome,
+    //     permission,
+    //     startFullscreen,
+    //     initCameraTrial,
+    //     calibrationTrial,
+    //     createValidationTrial(1),
+    //     audio_trial_1,
+    //     audio_trial_2,
+    //     createValidationTrial(2),
+    //     stopFullscreen,
+    //     startUpload,
+    //     uploadTrial,
+    //     ifUploadSuccess,
+    //     ifUploadFail
+    // ];
+
+
+    jsPsych.init({
+        timeline: timeline,
+        use_webaudio: false,
+        on_finish: function() {
+
+            if(printDataDebug){
+                var jspsychelemnt = document.querySelector(".jspsych-display-element");
+                jspsychelemnt.style.overflowY = "auto";
+                jsPsych.data.displayData();
+            }
+
+            // 실험 종료: 결과 JSON(+웹캠 영상) 저장 후 바로 결과 분석 화면(히트맵, 타겟 AOI 응시 비율, 시간별 시선 정확도)으로 이동
+            downloadData();
+            GazeAnalysis.render(jsPsych.data.get().values(), {title: subjectString+trialOrder, onDownload: downloadData});
+        },
+        extensions: [
+            {type: 'webgazer'}
+        ]
+    });
+
+
+    </script>
+</html>
